@@ -1,6 +1,6 @@
 {
   "name": "@shift-run/cli",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "High-ROI parallel agent orchestration engine — MCP server, portable skills, and local web/desktop workspace.",
   "keywords": [
     "ai",

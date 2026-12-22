@@ -12,23 +12,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chen9965/shift/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-365ABA?style=flat-square" alt="Release v0.3.0" /></a>
+  <a href="https://github.com/chen9965/shift/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-365ABA?style=flat-square" alt="Release v0.4.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1F2937?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-4B5563?style=flat-square" alt="macOS | Linux | Windows" />
-  <a href="#benchmarks"><img src="https://img.shields.io/badge/HARD--51-48%2F51%20reported-16A34A?style=flat-square" alt="SWE-bench Pro HARD-51 94.12%" /></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/HARD--51%20%281017%29-48%2F51%20historical-16A34A?style=flat-square" alt="历史评测 Flash 1017 · HARD-51 48/51" /></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="#快速开始">快速开始</a> · <a href="#mcp-and-skills">MCP 与 Skill</a> · <a href="#architecture">独特架构</a> · <a href="#skill-market">Skill 市场</a> · <a href="#benchmarks">实测基准</a>
+  <strong><a href="https://github.com/chen9965/shift/releases/download/v0.4.0/Shift-Setup-0.4.0-x64.exe">下载 Windows x64 版</a></strong> · <a href="https://github.com/chen9965/shift/releases/tag/v0.4.0">v0.4.0 发布页</a> · <a href="#mcp-and-skills">CLI / MCP</a><br />
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="#快速开始">快速开始</a> · <a href="#architecture">独特架构</a> · <a href="#skill-market">Skill 市场</a> · <a href="#benchmarks">实测基准</a>
 </p>
 
 **缓存有效期设为 0，重启后却变成了 60 秒。** 两个补丁都能处理未设置和正常值。一个写成 `ttl || 60`，另一个写成 `ttl ?? 60`。只要有人在看补丁前先写下“传入 0 应该得到 0”，差别就出来了。
 
 [Fast 模式](src/server/team-plan.ts)让同一模型分头做三件事。两路分别尝试最小改动和边界保护，第三路只根据需求设计测试。最后，裁判对照测试证据和代码差异给出修复。上面是示例，实际案例见[逐题记录](experiments/swebench-pro/README.md#task-ledger)。
 
-**项目实测** · DeepSeek V4.1 Flash **1017** 在 SWE-bench Pro V2 的 HARD-51 子集通过 **48/51**。每题平均消耗约 **$0.38 的 OpenCode Go 额度**，按 API 标价约 **$0.64**。[查看失败题、成本和复算方法](#benchmarks)
+**历史评测** · DeepSeek V4.1 Flash **1017** 在 SWE-bench Pro V2 的 HARD-51 子集通过 **48/51**。平均每题折合 **$0.38 的 OpenCode Go 额度**，按当时 API 标价估算为 **$0.64**。v0.4.0 尚未复测这组题。[查看逐题记录与计算方法](#benchmarks)
 
-[下载 Windows 版](https://github.com/chen9965/shift/releases/tag/v0.3.0) · [试用 CLI / MCP](#快速开始) · [查看并行调度源码](src/server/teams.ts)
+**v0.4.0** · [继续中断的 Arena 任务](#resume-arena) · [查看候选验收逻辑](src/server/team-arena.ts) · [查看并行调度源码](src/server/teams.ts)
 
 ![Shift 并行任务的代码差异审阅](assets/images/ui-diff.png)
 
@@ -36,27 +37,35 @@
 
 ## 快速开始
 
-**Windows x64** 可直接[下载安装程序](https://github.com/chen9965/shift/releases/download/v0.3.0/Shift-Setup-0.3.0-x64.exe)。打开 Shift，在设置里连接模型，选「对话」或「并行」后输入任务。普通问答不用创建仓库。调用会消耗所选服务商的额度。
+**Windows x64** 可直接[下载并安装 Shift](https://github.com/chen9965/shift/releases/download/v0.4.0/Shift-Setup-0.4.0-x64.exe)。在「设置」中连接模型，回到输入框确认模型名称。模型调用会消耗对应服务商的额度。
 
-**需要操作文件时**再选择目录。独立工作树要求 Git 仓库根目录处在普通分支上、已有提交且没有未提交改动。应用修复前请核对实际改动和测试结果。
+| 你想做什么 | 怎么开始 |
+| --- | --- |
+| 问问题，或处理一个明确的改动 | 选「对话」。普通问答不需要仓库，涉及本地文件时再选文件夹。 |
+| 把一个目标拆给多个子代理 | 选「并行」，输入目标后直接发送，默认自动分工。已有会话可从输入框的「＋」进入并行，也可输入 `/swarm`。 |
+| 为同一问题比较不同补丁 | 选「并行 → 配置分工」，用 **Arena Fast** 比较两个候选，或用 **Arena** 比较三个候选并交叉检查。 |
 
-**命令行与 Web** 使用以下命令时需要 Node.js 24+。v0.3.0 的 Web 版没有桌面系统凭据库，请使用已登录的客户端或服务商环境变量。
+**让 Arena 写代码**时请选择原项目的 [Git 仓库根目录](src/server/git.ts)，当前分支须已有提交，且工作区干净。可先运行 `git status --short` 确认没有待处理的改动。各候选在独立工作树修改，核对差异和测试记录后再决定是否应用。只想讨论方案时可切换到「只读规划」。
+
+**CLI 和 Web** 需要 Node.js 24+。Web 版可复用已登录的原生客户端，或在启动服务前设置服务商环境变量，在设置中填写变量名即可。
 
 <a id="mcp-and-skills"></a>
 ### 1. 通过 Skill、MCP 或 CLI 使用
 
+按需选择下面的一条命令。`arena` 与 `mcp` 默认共用 `mcp-runtime`，同一目录同时只能由一个进程使用。切换前等 CLI 结束，或退出启动 Shift 的 MCP 客户端。需要同时运行时，在各自命令末尾用 `--data-dir` 指定不同的绝对路径。
+
 ```bash
-# 安装标准便携 Skill（自动兼容 30+ 主流编程 Agent）
+# 从仓库安装便携技能。如需固定在 v0.4.0，请改用下方 setup 命令。
 npx skills add chen9965/shift
 
 # 在当前项目注册 MCP（macOS、Linux 或 WSL）。原生 Windows 请使用下方 JSON。
-claude mcp add shift -- npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz mcp
+claude mcp add shift -- npx -y https://github.com/chen9965/shift/releases/download/v0.4.0/shift-run-cli-0.4.0.tgz mcp
 
-# 一键检测本机 Agent 并安装 Skill / 输出 MCP 配置
-npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz setup --install-skills
+# 安装 v0.4.0 随附技能，会覆盖同名技能文件
+npx -y https://github.com/chen9965/shift/releases/download/v0.4.0/shift-run-cli-0.4.0.tgz setup --install-skills
 
-# 或直接在终端运行 Shift 并行引擎
-npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz arena "修复重试退避的边界 bug" --tier fast
+# 在干净的 Git 项目根目录运行 Arena Fast，按实际问题修改引号内的目标
+npx -y https://github.com/chen9965/shift/releases/download/v0.4.0/shift-run-cli-0.4.0.tgz arena "修复重试退避的边界 bug" --tier fast
 ```
 
 #### Windows 11 接入 Claude Code
@@ -68,7 +77,7 @@ npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-
   "mcpServers": {
     "shift": {
       "command": "cmd.exe",
-      "args": ["/d", "/c", "npx", "-y", "https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz", "mcp"],
+      "args": ["/d", "/c", "npx", "-y", "https://github.com/chen9965/shift/releases/download/v0.4.0/shift-run-cli-0.4.0.tgz", "mcp"],
       "env": {}
     }
   }
@@ -77,53 +86,58 @@ npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-
 
 重启 Claude Code，在 PowerShell 运行 `claude mcp get shift`，确认状态为 `Connected`。在 Claude Code 输入 `/mcp`，检查是否有 `shift_connections`、`shift_arena_solve`、`shift_parallel_run` 和 `shift_run_status`。开始任务前可调用 `shift_connections` 查看可用模型。
 
-可复用已登录的原生 CLI，或在启动 Claude Code 的环境中设置服务商密钥。请勿把密钥写入 JSON。[v0.3.0](https://github.com/chen9965/shift/blob/v0.3.0/src/mcp/runtime.ts) 自动识别 `DEEPSEEK_API_KEY`、`OPENROUTER_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 和 `GEMINI_API_KEY`。[当前源码](src/mcp/runtime.ts) 还支持自动识别 `AIMLAPI_API_KEY`。
+可复用已登录的原生 CLI，或在启动 Claude Code 的环境中设置服务商密钥。请勿把密钥写入 JSON。[v0.4.0](src/mcp/runtime.ts) 自动识别 `DEEPSEEK_API_KEY`、`OPENROUTER_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GEMINI_API_KEY` 和 `AIMLAPI_API_KEY`。感谢 [@NikolayAIML](https://github.com/NikolayAIML) 在 [PR #5](https://github.com/chen9965/shift/pull/5) 中加入 AI/ML API 环境变量支持，并将其列入常用服务商。
 
-#### MCP 数据流 (v0.3.0)
+#### MCP 数据流 (v0.4.0)
 
-- **模型服务商**收到各[子代理](https://github.com/chen9965/shift/blob/v0.3.0/src/server/team-plan.ts)的目标、分工和相关技能指令。请求还可包含上游结果、文件引用或节选、该 Shift 会话的历史消息，以及[工具返回](https://github.com/chen9965/shift/blob/v0.3.0/src/server/api-model.ts)的文件内容、代码差异与测试输出。审核模型还可能收到补丁检查结果和代码片段。
-- **MCP 客户端**收到的[运行结果](https://github.com/chen9965/shift/blob/v0.3.0/src/mcp/server.ts)可包含工作目录、摘要、用量和最多四个任务的补丁。客户端可能将这些内容转给自己的模型。调用 `shift_run_status` 时设置 `includeDiff: false` 仅省略该次回复中单列的补丁。
+- **模型服务商**收到各[子代理](https://github.com/chen9965/shift/blob/v0.4.0/src/server/team-plan.ts)的目标、分工和相关技能指令。请求还可包含上游结果、文件引用或节选、该 Shift 会话的历史消息，以及[工具返回](https://github.com/chen9965/shift/blob/v0.4.0/src/server/api-model.ts)的文件内容、代码差异与测试输出。审核模型还可能收到补丁检查结果和代码片段。
+- **MCP 客户端**收到的[运行结果](https://github.com/chen9965/shift/blob/v0.4.0/src/mcp/server.ts)可包含工作目录、摘要、用量和补丁。Arena 可返回全部候选的差异，其他模式最多返回四个任务的差异。客户端可能将这些内容转给自己的模型。调用 `shift_run_status` 时设置 `includeDiff: false` 仅省略该次回复中单列的补丁。
 - **本机存储**包括 Git 工作树和会话、事件数据库（Windows 默认路径为 `%APPDATA%\Shift\data\mcp-runtime\shift.sqlite`）。Shift 不会自动上传整个仓库或数据库。请勿在代理可读的文件和日志中保留密钥。下载软件包、使用原生 CLI 和运行测试时可能另有网络请求。
 
-#### 恢复中断的 Arena 任务（当前源码，v0.3.0 尚未包含）
+<a id="resume-arena"></a>
+#### 恢复中断的 Arena 任务
 
-CLI 启动时会在标准错误流打印任务 ID。原进程退出后，使用同一份本地数据运行 `shift arena --resume <runId>`。若首次指定了 `--data-dir`，恢复时传入相同目录。Web 版打开原会话的并行任务，选择「继续未完成的分工」。
+在桌面版或 Web 版打开原会话的并行任务，选择「继续未完成的分工」。从 CLI 启动的任务，请等原进程退出后把下方 `RUN_ID` 替换为启动时输出的 `Arena runId`。首次指定过 `--data-dir` 的，请在命令末尾加上相同参数和目录。
 
-仅支持暂停的 Arena Fast 和 Arena。保留已完成的分支、原模型和审批设置，中断的分支从头执行，会继续消耗模型额度。写入任务需要原项目仍在同一提交、工作区干净，且已完成的候选工作树与记录一致。缺少快照的旧任务无法验证。已取消或失败的任务需要单独处理。请勿让多个实例同时使用同一数据目录。
+```bash
+npx -y https://github.com/chen9965/shift/releases/download/v0.4.0/shift-run-cli-0.4.0.tgz arena --resume RUN_ID
+```
+
+仅支持已暂停的 Arena Fast 和 Arena。已完成的分支、原模型和审批设置会保留。中断的步骤从头执行，继续消耗额度。写入任务要求原项目仍在同一提交、工作区干净，且已完成的候选工作树与快照一致。缺少快照的旧写入任务无法验证。
 
 ### 2. macOS / Linux / Windows · 一行命令启动本地 Web 工作台（免克隆、免下 Electron）
 
 需要 Node.js 24+ 与 Git，在任意项目目录直接执行即可：
 
 ```bash
-npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz
+npx -y https://github.com/chen9965/shift/releases/download/v0.4.0/shift-run-cli-0.4.0.tgz
 ```
 
 或从源码本地构建启动：
 
 ```bash
-git clone https://github.com/chen9965/shift.git
+git clone --branch v0.4.0 --depth 1 https://github.com/chen9965/shift.git
 cd shift
 npm ci
-ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm --prefix desktop ci
+npm --prefix desktop ci
 npm run build:web
-npm run web -- --workspace /path/to/your-repo
+npm run web -- --no-workspace
 ```
 
-启动后自动绑定本机回环地址 `127.0.0.1`、预授权当前代码目录并在默认浏览器打开支持 `EN / 中文` 切换的完整工作台与像素办公室。原生订阅（`claude`、`codex`、`opencode`、`agy`）、Ollama / LM Studio 以及通过环境变量提供的 API 密钥均可开箱即用。支持 `--workspace <目录>`、`--port <端口>` 与 `--no-open`（远程 SSH 转发）。
+Web 服务监听 `127.0.0.1`。单行命令会授权访问当前目录，源码示例启动时不预先授权任何目录。需要指定项目时可用 `--workspace` 加目录路径。远程运行可加 `--no-open`。在启动服务的终端按 `Ctrl+C` 即可停止本机服务。
 
 ### 3. Windows x64 · 原生桌面安装包
 
 - **让现有 AI Agent 自动安装**：直接把下面这句话贴给 Claude Code、Codex 或 OpenCode：
   ```text
-  阅读 https://github.com/chen9965/shift/blob/main/AGENTS.md，下载最新 GitHub Release 并校验 SHA256SUMS，安装 Shift 并接入我当前的模型。
+  阅读 https://github.com/chen9965/shift/blob/v0.4.0/AGENTS.md，从 https://github.com/chen9965/shift/releases/tag/v0.4.0 下载 Windows x64 安装程序和两个 PowerShell 脚本，按 SHA256SUMS 逐个校验，安装 Shift 并接入我当前的模型。
   ```
-- **手动下载安装包**：前往 [GitHub Releases](https://github.com/chen9965/shift/releases) 获取 `Shift-Setup-<版本>-x64.exe`、`Install-Shift.ps1`、`Connect-Shift.ps1` 与 `SHA256SUMS`。
+- **手动安装**可从 [v0.4.0 发布页](https://github.com/chen9965/shift/releases/tag/v0.4.0) 获取 `Shift-Setup-0.4.0-x64.exe` 和 `SHA256SUMS`。自动化脚本 `Install-Shift.ps1` 和 `Connect-Shift.ps1` 可选。
 
 ### 4. 从源码启动原生 Electron 桌面版（macOS / Linux / Windows）
 
 ```bash
-git clone https://github.com/chen9965/shift.git
+git clone --branch v0.4.0 --depth 1 https://github.com/chen9965/shift.git
 cd shift
 npm ci
 npm --prefix desktop ci
@@ -226,15 +240,15 @@ npm run desktop
 ---
 
 <a id="benchmarks"></a>
-## HARD-51 评测记录
+## HARD-51 历史评测（Flash 1017）
 
-项目记录了 Shift Arena v5 在 11 个仓库上的一次运行。评测脚本使用独立容器，与日常 CLI 工作树环境有区别。
+这是 Shift Arena v5 在 11 个仓库上的一次历史记录，采用独立容器评测。v0.4.0 尚未按同一条件复测，以下分数和费用仅对应当次运行。
 
 | 公开记录 | 结果 |
 | --- | --- |
 | DeepSeek V4.1 Flash **1017** | 48/51 通过（94.12%），失败题为 #7、#18、#48 |
 | OpenCode Go 额度折算 | 共 $19.52，含失败题平均每题 $0.38 |
-| API 标价估算 | 共 $32.53，含失败题平均每题 $0.64 |
+| 当时 API 标价估算 | 共 $32.53，含失败题平均每题 $0.64 |
 
 **版本说明** · 这次使用的是 1017。仓库保存的[单 Agent 参考值](experiments/swebench-pro/runner.mjs#L47)为 **45/51（88.24%）**，与 Shift 的 48/51 相差 3 题（5.88 个百分点）。[DeepSeek 于 12 月 14 日发布了 1214](https://api-docs.deepseek.com/updates/)，这里没有 1214 的评测结果。
 
@@ -258,7 +272,7 @@ npm run desktop
 | [`desktop/electron`](desktop/electron) | Electron 桌面壳层、系统加密凭据库集成与 Windows 安装接入 |
 | [`experiments/swebench-pro`](experiments/swebench-pro/README.md) | HARD-51 离线评测脚本、51 题记录与成本报告 |
 
-- **本机存储路径**可通过 `SHIFT_DATA_DIR`、`SHIFT_DESKTOP_USER_DATA`、`SHIFT_DESKTOP_CACHE_DIR` 指定。详见 [MCP 数据流](#mcp-数据流-v030) 和 [SECURITY.md](SECURITY.md)。
+- **本机存储路径**可通过 `SHIFT_DATA_DIR`、`SHIFT_DESKTOP_USER_DATA`、`SHIFT_DESKTOP_CACHE_DIR` 指定。详见 [MCP 数据流](#mcp-数据流-v040) 和 [SECURITY.md](SECURITY.md)。
 - **参与贡献**：欢迎查阅 [CONTRIBUTING.md](CONTRIBUTING.md) 或通过 [Issues](https://github.com/chen9965/shift/issues) 反馈问题与复现结果。
 
 ## 许可证

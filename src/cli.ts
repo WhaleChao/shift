@@ -22,9 +22,9 @@ function readVersion(): string {
   try {
     const raw = readFileSync(path.resolve(packageRoot, 'package.json'), 'utf8');
     const parsed = JSON.parse(raw) as { version?: string };
-    return parsed.version || '0.3.0';
+    return parsed.version || '0.4.0';
   } catch {
-    return '0.3.0';
+    return '0.4.0';
   }
 }
 
