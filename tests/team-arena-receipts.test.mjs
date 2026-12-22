@@ -83,11 +83,12 @@ test('Sensitive files stay out of review prompts and static blockers prevent app
 test('Unsafe Arena writes stop before creation, but workspace-less analysis and collaboration remain usable',async t=>{
   const {Store}=await import('../dist/server/store.js');
   const {Teams}=await import('../dist/server/teams.js');
-  const {mkdtempSync,realpathSync,rmSync}=await import('node:fs');
+  const {mkdtemp,realpath,rm}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os');
   const {join}=await import('node:path');
   const {randomUUID}=await import('node:crypto');
-  const dir=realpathSync(mkdtempSync(join(tmpdir(),'shift-review-test-')));
+  // Use the same native canonicalization as launchServer and HeadlessShift (Windows 8.3 TEMP aliases).
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'shift-review-test-')));
   const store=new Store(dir);
   const engine={store,market:{employees:()=>[]},connections:{
     get:()=>({kind:'openai-compatible'}),selection:()=>{},chooseModel:()=> 'cheaper',
@@ -98,7 +99,7 @@ test('Unsafe Arena writes stop before creation, but workspace-less analysis and 
     teams.prepareClose();
     await teams.drain();
     store.close();
-    rmSync(dir,{recursive:true,force:true});
+    await rm(dir,{recursive:true,force:true});
   });
   const create=(options)=>teams.create({
     id:randomUUID(),goal:'Review',automatic:true,preset:'arena-fast',selection:selected,...options,
