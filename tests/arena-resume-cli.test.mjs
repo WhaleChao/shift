@@ -7,16 +7,20 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { HeadlessShift } from '../dist/mcp/runtime.js';
-import { formatRunMarkdown } from '../dist/mcp/server.js';
+import { createMcpHandler, formatRunMarkdown } from '../dist/mcp/server.js';
 import { candidateSnapshot } from '../dist/server/team-arena.js';
 import { openWorkSession } from '../dist/server/work-session.js';
 import { createMockModelServer } from './helpers/mock-model-server.mjs';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 
-async function sandbox(t) {
+async function sandbox(t, beforeRemove) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'shift-arena-resume-')));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  t.after(async () => {
+    // Windows keeps an active CLI's database open. Always stop it before removing the sandbox.
+    try { await beforeRemove?.(); }
+    finally { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  });
   return root;
 }
 
@@ -41,7 +45,8 @@ function start(root, args, env = {}) {
 
 for (const [tier, seats] of [['fast',5],['full',12]]) {
   test('CLI '+tier+' recovery preserves completed work, model, run ID and policy after an interrupted process', async t => {
-    const root = await sandbox(t);
+    let stopFixture;
+    const root = await sandbox(t, () => stopFixture?.());
     const dataDir = path.join(root,'data');
     const mock = await createMockModelServer({ models:['requested','other'] });
     const gate = mock.createGate();
@@ -51,16 +56,18 @@ for (const [tier, seats] of [['fast',5],['full',12]]) {
       return reply;
     });
     const first = start(root,['--tier',tier,'--read-only','--no-workspace','Compare two ideas'],{SHIFT_BASE_URL:mock.baseUrl});
-    t.after(async () => {
+    stopFixture = async () => {
       gate.release();
       if (first.child.exitCode == null && first.child.signalCode == null) first.child.kill();
       await first.done;
       await mock.close();
-    });
-    await Promise.race([
-      mock.waitForRequest(rows => rows.length === seats, 30000),
-      first.done.then(r => { throw new Error('CLI exited before interruption: '+r.stderr); }),
-    ]);
+    };
+    // Detect a stalled request, without charging the last worker for earlier workers' time.
+    const earlyExit = first.done.then(r => { throw new Error('CLI exited before interruption: '+r.stderr); });
+    for (let count = 1; count <= seats; count++) {
+      await Promise.race([mock.waitForRequest(rows => rows.length >= count, 30000), earlyExit]);
+    }
+    assert.equal(mock.requests.length, seats);
     await assert.rejects(HeadlessShift.open({dataDir,env:{}}), /Another Shift process/);
     first.child.kill();
     const interrupted = await first.done;
@@ -170,3 +177,43 @@ test('Current selected worktree appears first, other diffs remain visible and an
     await runtime.close();
   }
 });
+
+test('MCP returns the blocked run ID and safe handoff instructions without forwarding the approval prompt',
+  {timeout:30000},async t=>{
+    const root = await sandbox(t);
+    const mock = await createMockModelServer({models:['local']});
+    const runtime = await HeadlessShift.open({
+      dataDir:path.join(root,'data'),
+      env:{SHIFT_BASE_URL:mock.baseUrl,SHIFT_MODEL:'local'},
+    });
+    try {
+      const marker='private-fixture-argument';
+      const plan={singleTaskReason:'One workspace operation',tasks:[
+        {id:'write',title:marker,access:'write',instruction:marker,dependsOn:[]},
+      ]};
+      mock.enqueue({text:JSON.stringify(plan)}, {
+        toolCalls:[{name:'run_command',arguments:{program:'missing-fixture-tool',args:[marker]}}],
+      });
+      const handle=createMcpHandler(runtime,'test',root);
+      const call=(name,args)=>handle({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});
+      const response=await call('shift_parallel_run',{goal:marker,wait:true,connectionId:'Shift Custom (env)'});
+      const result=response.result.structuredContent;
+      assert.ok(result?.runId,JSON.stringify(response.result.content));
+      assert.equal(result.status,'running');
+      assert.deepEqual(result.approvalRequired.pending,[{task:1,operation:'run_command',risk:'write'}]);
+      assert.equal(result.approvalRequired.dataDir,runtime.dataDir);
+      assert.match(response.result.content[0].text,/Approval required/);
+      assert.match(response.result.content[0].text,/--data-dir/);
+      assert.doesNotMatch(JSON.stringify(response),/missing-fixture-tool|private-fixture-argument/);
+      const status=await call('shift_run_status',{runId:result.runId,includeDiff:true});
+      assert.deepEqual(status.result.structuredContent.approvalRequired,result.approvalRequired);
+      assert.doesNotMatch(JSON.stringify(status),/missing-fixture-tool|private-fixture-argument/);
+      const pending=runtime.teams.details(result.runId).attention.write.pendingApproval;
+      assert.ok(pending.detail.includes(marker));
+      assert.equal(runtime.store.session(pending.sessionId).status,'awaiting_approval');
+      assert.equal(mock.requests.length,2);
+    } finally {
+      await runtime.close();
+      await mock.close();
+    }
+  });

@@ -51,7 +51,7 @@ const MCP_TOOLS = [
         },
         wait: {
           type: 'boolean',
-          description: 'Wait for completion and return candidate diffs and review status (default: true). Set false to run asynchronously and poll with shift_run_status.',
+          description: 'Wait for completion and return candidate diffs and review status (default: true). Returns early if approval is required. Set false to run asynchronously and poll with shift_run_status.',
         },
       },
       required: ['goal'],
@@ -69,7 +69,7 @@ const MCP_TOOLS = [
         connectionId: { type: 'string', description: 'Optional Shift connection ID or label.' },
         model: { type: 'string', description: 'Optional model ID override.' },
         readOnly: { type: 'boolean', description: 'Run in read-only plan mode.' },
-        wait: { type: 'boolean', description: 'Wait for completion (default: true).' },
+        wait: { type: 'boolean', description: 'Wait for completion or an approval request (default: true).' },
       },
       required: ['goal'],
     },
@@ -77,7 +77,7 @@ const MCP_TOOLS = [
   {
     name: 'shift_run_status',
     description:
-      'Retrieve progress, review status, candidate diffs and reported usage for a Shift run.',
+      'Retrieve progress, pending approvals, review status, candidate diffs and reported usage for a Shift run.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,6 +123,16 @@ export function formatRunMarkdown(result: RunStatusPayload): string {
     `- **Run ID**: \`${result.runId}\``,
     `- **Progress**: ${result.progress.done}/${result.progress.total} tasks completed`,
   ];
+  if (result.approvalRequired) {
+    const {pending, dataDir, nextStep} = result.approvalRequired;
+    lines.push('', '## Approval required');
+    for (const item of pending) {
+      const label = item.task === 'planner' ? 'Planner' : 'Task ' + item.task;
+      lines.push('- ' + label + ' · ' + item.operation + ' · ' + item.risk);
+    }
+    lines.push('', nextStep, '', 'Data directory', '', '    ' + dataDir.replace(/[\r\n]/g, ' '));
+    return lines.join('\n');
+  }
   if (result.workspacePath) lines.push(`- **Workspace**: \`${result.workspacePath}\``);
   if (result.preset === 'arena' || result.preset === 'arena-fast') {
     const review = result.arenaReview;

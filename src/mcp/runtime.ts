@@ -55,6 +55,11 @@ export interface RunStatusPayload {
   workspacePath: string | null;
   isolatedWrites: boolean;
   progress: { done: number; total: number };
+  approvalRequired?: {
+    pending: { task: number | 'planner'; operation: string; risk: string }[];
+    dataDir: string;
+    nextStep: string;
+  };
   tasks: {
     id: string;
     title: string;
@@ -360,6 +365,29 @@ export class HeadlessShift {
     return this.getRunStatus(runId, true);
   }
 
+  private pendingApprovals(run: TeamRun) {
+    const pending: NonNullable<RunStatusPayload['approvalRequired']>['pending'] = [];
+    // Never forward permission prompts, command arguments or workspace rules.
+    for (const [index, task] of run.tasks.entries()) {
+      const attention = run.attention?.[task.id];
+      if (!attention?.approval) continue;
+      const approval = attention.pendingApproval;
+      const name = approval?.name ?? '';
+      const risk = approval?.risk ?? '';
+      pending.push({
+        task: index + 1,
+        operation: ['write_file','run_command'].includes(name) ? name : 'other',
+        risk: ['read','safe-dev','write','dangerous'].includes(risk) ? risk : 'unknown',
+      });
+    }
+    // Planner sessions are separate from Teams.details().attention.
+    const planner = run.planning.at(-1);
+    if (planner?.status === 'running' && this.store.db.prepare(
+      "SELECT 1 FROM sessions WHERE id=? AND status='awaiting_approval'"
+    ).get(planner.sessionId)) pending.push({ task:'planner', operation:'other', risk:'unknown' });
+    return pending;
+  }
+
   private waitForTerminal(runId: string, timeoutMs: number, stopOnApproval = false): Promise<TeamRun> {
     const isTerminal = (status: TeamRun['status']) =>
       status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'paused';
@@ -379,10 +407,11 @@ export class HeadlessShift {
         if (settled) return;
         try {
           const latest = this.teams.details(runId);
-          if (stopOnApproval && Object.values(latest.attention ?? {}).some(a => a.approval)) {
+          const blocked = this.pendingApprovals(latest).length > 0;
+          if (blocked && stopOnApproval) {
             throw new Error('Approval required. No action was approved. Open the run in Shift using the same data directory.');
           }
-          if (isTerminal(latest.status)) {
+          if (blocked || isTerminal(latest.status)) {
             settled = true;
             cleanup();
             resolve(latest);
@@ -415,6 +444,24 @@ export class HeadlessShift {
     const run = this.teams.details(runId);
     const workersById = new Map(run.workers.map((w) => [w.id, w]));
     const done = run.tasks.filter((t) => t.status === 'completed').length;
+
+    const pending = this.pendingApprovals(run);
+    if (pending.length) {
+      // This is also the response to shift_run_status for asynchronous runs.
+      // No free-form task text or diffs while a human decision is pending.
+      return {
+        runId:run.id, preset:run.preset ?? 'default', status:run.status,
+        progress:{ done, total:run.tasks.length }, isolatedWrites:Boolean(run.isolatedWrites),
+        goal:'', workspacePath:null, tasks:[], finalSummary:'', verdict:null, diffs:[], execution:null,
+        arenaReview:null, reviewValidity:'not-applicable', application:'not-applicable',
+        approvalRequired:{
+          pending, dataDir:this.dataDir,
+          nextStep:'No permission was granted. MCP cannot approve this request. Let other jobs finish, then stop this Shift MCP server. ' +
+            'Open Shift Web with --data-dir set to the same directory. Find this run, resume or retry interrupted work and review any new prompt. ' +
+            'Stopping the server interrupts active work and dismisses old prompts.',
+        },
+      };
+    }
 
     const tasks = run.tasks.map((task) => {
       const worker = workersById.get(task.workerId);
