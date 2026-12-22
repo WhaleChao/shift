@@ -61,17 +61,23 @@ export async function githubSources(net: PublicFetch, page: number, signal: Abor
     source: 'GitHub',
   };
 }
-const indexed = z.object({ source: z.string(), name: z.string(), installs: z.number().nonnegative().nullish() });
+export const marketRanking = z.enum(['all-time', 'trending', 'hot']);
+const indexed = z.object({
+  source: z.string(), name: z.string(), installs: z.number().nonnegative().nullish(),
+  description: z.string().nullish(), change: z.number().nullish(),
+});
 function hits(skills: z.infer<typeof indexed>[]) {
   return skills.filter(s => (repoName.test(s.source) || registryHost.test(s.source)) && s.name.trim() && s.name.length <= 160).map(s => ({
     repository: registryHost.test(s.source) ? s.source.toLowerCase() : githubRepo(s.source), name: s.name, installs: s.installs ?? null,
+    description: s.description?.trim().slice(0, 320) || null, change: s.change ?? null,
     source: (registryHost.test(s.source) ? 'https://' : 'https://github.com/') + s.source,
   }));
 }
-export async function rankedSkills(net: PublicFetch, page: number, signal: AbortSignal) {
+export async function rankedSkills(net: PublicFetch, page: number, signal: AbortSignal,
+  ranking: z.infer<typeof marketRanking> = 'all-time') {
   const data = z.object({ skills: z.array(indexed), hasMore: z.boolean() }).parse(
-    await publicJson(net, 'https://skills.sh/api/skills/all-time/' + (page - 1), signal));
-  return { skills: hits(data.skills), page, hasNext: data.hasMore, source: 'skills.sh', observedAt: Date.now() };
+    await publicJson(net, 'https://skills.sh/api/skills/' + ranking + '/' + (page - 1), signal));
+  return { skills: hits(data.skills), ranking, page, hasNext: data.hasMore, source: 'skills.sh', observedAt: Date.now() };
 }
 export async function findSkills(net: PublicFetch, query: string, signal: AbortSignal) {
   const data = z.object({ skills: z.array(indexed) }).parse(

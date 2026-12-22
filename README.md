@@ -36,7 +36,11 @@
 
 ## Quickstart
 
-Start with Node.js 24+, Git and a configured model. For worktree isolation, run from a clean Git repository root on a branch with at least one commit. Model calls use your provider's quota. Pick one command below.
+**Windows x64** — [Download the installer](https://github.com/chen9965/shift/releases/download/v0.3.0/Shift-Setup-0.3.0-x64.exe). Open Shift, connect a model in Settings and describe a task in Chat or Parallel. No repository is needed to ask questions. Model calls use your provider's quota.
+
+**Working with files** — Choose a folder when you need it. Separate Git worktrees require a clean repository root on a branch with a commit. Check changes and test results before applying a fix.
+
+**CLI and Web** — The commands below require Node.js 24+. Web users on v0.3.0 should use an existing client or a provider environment variable. The desktop credential vault is unavailable on Web.
 
 <a id="mcp-and-skills"></a>
 ### 1. Skill, MCP or CLI

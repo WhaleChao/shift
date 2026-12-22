@@ -62,7 +62,7 @@ const files = computed(() => (run.value?.tasks ?? []).flatMap(t => {
 </script>
 <template>
   <section class="team-thread" :aria-label="t('并行工作', 'Parallel work')">
-    <header><button type="button" class="thread-heading" @click="emit('open',id)"><b>{{ run ? getTeamStatusMeta(run.status).label : t('正在连接团队', 'Connecting team') }}</b><span v-if="presetBadge" class="thread-preset">{{ presetBadge.short }}</span><small v-if="children.length">{{children.filter(c=>c.task.status==='completed').length}}/{{children.length}} {{ t('项已交付', 'delivered') }}</small><ArrowUpRight :size="14" :aria-label="t('打开像素办公室', 'Open Pixel Office')"/></button></header>
+    <header><button type="button" class="thread-heading" @click="emit('open',id)"><b>{{ reported ? t('分工与交付','Assignments and results') : run ? getTeamStatusMeta(run.status).label : t('正在连接团队', 'Connecting team') }}</b><span v-if="presetBadge" class="thread-preset">{{ presetBadge.short }}</span><small v-if="children.length && !reported">{{children.filter(c=>c.task.status==='completed').length}}/{{children.length}} {{ t('项已交付', 'delivered') }}</small><ArrowUpRight :size="14" :aria-label="t('打开像素办公室', 'Open Pixel Office')"/></button></header>
     <p v-if="run?.singleTaskReason" class="thread-reason">{{ run.singleTaskReason }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <button v-if="run?.planning.at(-1)?.turnId && run.status==='planning'" class="child-link" @click="emit('session',run.planning.at(-1)!.sessionId)"><AgentPortrait :slot="0" :size="26" state="working"/>{{ t('规划模型正在分工', 'Planner splitting work') }}<ArrowUpRight :size="13"/></button>
@@ -71,6 +71,14 @@ const files = computed(() => (run.value?.tasks ?? []).flatMap(t => {
         <AgentPortrait v-if="c.seat" :slot="c.seat.slot" :employee-id="c.seat.worker.employeeId || c.seat.worker.avatarSeed" :size="26" :state="c.approval ? 'waiting' : c.task.status==='running' ? 'working' : 'settled'"/>
         <span>{{ c.task.title || c.seat?.worker.name || c.task.instruction }}</span><small>{{c.approval ? t('等待批准', 'Needs approval') : statusText[c.task.status]}}</small>
       </button>
+    </div>
+    <div v-if="reported && run?.automatic && !run.preset" class="thread-outputs">
+      <template v-for="c in children" :key="c.task.id">
+        <details v-if="c.task.status==='completed' && c.attempt?.result" :open="children.length <= 3 && c.attempt.result.length < 500">
+          <summary>{{ c.task.title || c.seat?.worker.name || c.task.instruction }}</summary>
+          <p>{{ c.attempt.result }}</p>
+        </details>
+      </template>
     </div>
     <template v-if="!reported && files.length && run && ['completed','failed','cancelled'].includes(run.status)">
       <template v-for="f in files" :key="f.sessionId+':'+f.seq">
@@ -81,6 +89,9 @@ const files = computed(() => (run.value?.tasks ?? []).flatMap(t => {
   </section>
 </template>
 <style scoped>
+.thread-outputs { margin: 6px 0; font-size: 13px; }
+.thread-outputs summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.thread-outputs p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 3px 0 9px; }
 .team-thread {align-self:stretch;border-inline-start:2px solid var(--line);padding:3px 0 3px 14px;margin:8px 0 16px}
 .thread-heading,.thread-files button {font:inherit;cursor:pointer;background:none;border:0;color:var(--ink);display:inline-flex;align-items:center;gap:8px;padding:5px 3px}
 .thread-reason {color:var(--muted);font-size:12px;margin:4px 0 8px}

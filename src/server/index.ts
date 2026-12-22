@@ -310,7 +310,7 @@ export async function startShift(options: ServiceOptions) {
       else if (resource[0] === 'market' && resource.length === 2) {
         const params = u.searchParams, refresh = params.get('refresh') === '1';
         const repo = params.get('repository') || '', name = params.get('name') || '', revision = params.get('revision');
-        if (!post && resource[1] === 'discover') data = await market.discover(Number(params.get('page') || '1'), refresh);
+        if (!post && resource[1] === 'discover') data = await market.discover(Number(params.get('page') || '1'), refresh, params.get('ranking') ?? undefined);
         else if (!post && resource[1] === 'installed-detail') data = await market.installedDetail(params.get('id') || '');
         else if (!post && resource[1] === 'update') data = await market.updateInfo(params.get('id') || '');
         else if (!post && resource[1] === 'sources') data = await market.sources(Number(params.get('page') || '1'), refresh);

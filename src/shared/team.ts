@@ -71,7 +71,17 @@ export interface PendingApprovalInfo {
   riskReason?: string;
 }
 
+export interface ArenaReview {
+  status: 'read-only' | 'needs-review' | 'checks-passed' | 'verified';
+  summary: string;
+  winner?: string;
+  deliverySessionId?: string;
+  checks: number;
+  patchSha256?: string;
+}
+
 export interface TeamRun {
+  arenaReview?: ArenaReview;
   automatic?: boolean;
   preset?: TeamPreset;
   approvalPolicy?: 'ask' | 'auto-edit' | 'auto';

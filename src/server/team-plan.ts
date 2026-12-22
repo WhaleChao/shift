@@ -333,11 +333,11 @@ export function captureReceipt(attempt: Attempt, events: Event[]) {
 }
 
 /**
- * Built-in Shift Arena v4 multi-agent DAG preset (12 workers, 4 waves, 3 isolated candidate branches + differential test matrix):
+ * Desktop Arena multi-agent DAG preset (12 workers, 4 waves, 3 isolated candidate branches + differential test matrix):
  *  Wave 1 (3 parallel read-only scouts): scout_code || scout_tests || scout_edge
  *  Wave 2 (4 parallel builders): candidate_a (surgical) || candidate_b (spec-first) || candidate_c (edge-case specialist) || spec_tester (blind read-only)
  *  Wave 3 (4 parallel auditors): verifier_a || verifier_b || verifier_c || diff_tester (differential discriminating test matrix across A/B/C divergences)
- *  Wave 4 (cross-audit judge & synthesis): judge_synthesis (uses A/B/C diffs + blind spec + differential test matrix, fuses rival edge-case fixes, runs full tests)
+ *  Wave 4 (cross-audit judge & synthesis): judge_synthesis (read-only selection, leaves each implementation intact)
  */
 export function buildShiftArenaPlan(
   goal: string,
@@ -364,7 +364,7 @@ export function buildShiftArenaPlan(
     seat('verifier_b', 'Adversarial Verifier B'),
     seat('verifier_c', 'Adversarial Verifier C'),
     seat('diff_tester', 'Differential Discriminating Test Author'),
-    seat('judge_synthesis', 'Cross-Audit Patch Judge & Synthesizer'),
+    seat('judge_synthesis', 'Patch Reviewer'),
   ];
 
   const writeAccess: 'read' | 'write' = readOnly ? 'read' : 'write';
@@ -385,7 +385,7 @@ export function buildShiftArenaPlan(
       access: 'read',
       dependsOn: [],
       instruction:
-        '只读侦察测试基础设施：找出并实测一条可在本机快速运行的关联单测命令，整理同类测试模板与 fixture 规范，并将用户目标逐条拆解为带编号的需求验收清单 [R1..Rn]。不要修改任何文件。',
+        '只读侦察测试基础设施：找出一条可在本机快速运行的关联单测命令，整理同类测试模板与 fixture 规范，并将用户目标逐条拆解为带编号的需求验收清单 [R1..Rn]。不要修改任何文件。',
     },
     {
       id: 'scout_edge',
@@ -399,7 +399,7 @@ export function buildShiftArenaPlan(
     {
       id: 'candidate_a',
       workerId: 'candidate_a',
-      title: '候选实现 A（极简外科派）',
+      title: '候选实现 A（最小改动）',
       access: writeAccess,
       dependsOn: ['scout_code', 'scout_tests', 'scout_edge'],
       instruction:
@@ -408,20 +408,20 @@ export function buildShiftArenaPlan(
     {
       id: 'candidate_b',
       workerId: 'candidate_b',
-      title: '候选实现 B（洁净室规格架构派）',
+      title: '候选实现 B（独立实现）',
       access: writeAccess,
       dependsOn: ['scout_tests'],
       instruction:
-        '洁净室反群体思维席位：刻意不接收源码侦察的架构预设，仅凭原始需求规格、接口契约与测试命令从第一性原理独立探查代码库并完成实现，避免三路同时继承同一侦察偏差；编写严格单测并跑通回归测试，确保 git status 干净。',
+        '洁净室反群体思维席位：刻意不接收源码侦察的架构预设，仅凭原始需求规格、接口契约与测试命令从第一性原理独立探查代码库并完成实现，避免三路同时继承同一侦察偏差；编写严格单测并跑通回归测试，仅保留所需的改动。',
     },
     {
       id: 'candidate_c',
       workerId: 'candidate_c',
-      title: '候选实现 C（边界防御专家派）',
+      title: '候选实现 C（边界处理）',
       access: writeAccess,
       dependsOn: ['scout_code', 'scout_tests', 'scout_edge'],
       instruction:
-        '独立于候选 A/B，以排雷报告与负面边界为核心切入点，重点守住异常/损坏输入、空值/零值、目录缺失、权限校验、精确错误文案与旧调用方兼容性，补齐针对性边界测试并跑满全绿，确保 git status 干净。',
+        '独立于候选 A/B，以排雷报告与负面边界为核心切入点，重点守住异常/损坏输入、空值/零值、目录缺失、权限校验、精确错误文案与旧调用方兼容性，补齐针对性边界测试并跑满全绿，仅保留所需的改动。',
     },
     {
       id: 'spec_tester',
@@ -439,7 +439,7 @@ export function buildShiftArenaPlan(
       access: 'read',
       dependsOn: ['candidate_a', 'spec_tester', 'scout_tests'],
       instruction:
-        '作为独立审查官先核查 git status 是否存在未清理的探针/临时文件或无关依赖改动，再逐条核对候选 A 的改动与盲测规格用例，必须真实执行受影响模块测试至全绿，指出任何遗漏需求、边界缺陷或回归风险，以 VERDICT: PASS 或 VERDICT: REVISE 明确结论。',
+        '作为独立审查官先核查 git status 是否存在未清理的探针/临时文件或无关依赖改动，再逐条核对候选 A 的改动与盲测规格用例，必须真实执行受影响模块测试至全绿，指出任何遗漏需求、边界缺陷或回归风险，最后单独输出一行 VERDICT: PASS 或 VERDICT: REVISE。',
     },
     {
       id: 'verifier_b',
@@ -448,7 +448,7 @@ export function buildShiftArenaPlan(
       access: 'read',
       dependsOn: ['candidate_b', 'spec_tester', 'scout_tests'],
       instruction:
-        '作为独立审查官先核查 git status 是否存在未清理的探针/临时文件或无关依赖改动，再逐条核对候选 B 的改动与盲测规格用例，必须真实执行受影响模块测试至全绿，指出任何遗漏需求、边界缺陷或回归风险，以 VERDICT: PASS 或 VERDICT: REVISE 明确结论。',
+        '作为独立审查官先核查 git status 是否存在未清理的探针/临时文件或无关依赖改动，再逐条核对候选 B 的改动与盲测规格用例，必须真实执行受影响模块测试至全绿，指出任何遗漏需求、边界缺陷或回归风险，最后单独输出一行 VERDICT: PASS 或 VERDICT: REVISE。',
     },
     {
       id: 'verifier_c',
@@ -457,7 +457,7 @@ export function buildShiftArenaPlan(
       access: 'read',
       dependsOn: ['candidate_c', 'spec_tester', 'scout_tests'],
       instruction:
-        '作为独立审查官先核查 git status 是否存在未清理的探针/临时文件或无关依赖改动，再逐条核对候选 C 的改动与盲测规格用例，必须真实执行受影响模块测试至全绿，指出任何遗漏需求、边界缺陷或回归风险，以 VERDICT: PASS 或 VERDICT: REVISE 明确结论。',
+        '作为独立审查官先核查 git status 是否存在未清理的探针/临时文件或无关依赖改动，再逐条核对候选 C 的改动与盲测规格用例，必须真实执行受影响模块测试至全绿，指出任何遗漏需求、边界缺陷或回归风险，最后单独输出一行 VERDICT: PASS 或 VERDICT: REVISE。',
     },
     {
       id: 'diff_tester',
@@ -466,22 +466,19 @@ export function buildShiftArenaPlan(
       access: 'read',
       dependsOn: ['candidate_a', 'candidate_b', 'candidate_c', 'scout_tests'],
       instruction:
-        '横向对比候选 A、B、C 的完整改动，定位三者在异常输入、默认值、权限、缺失路径、精确报错文案与兼容性上的每一处行为分歧；依据原始规格判定真实正确行为，编写只读判别测试矩阵对三路方案逐一实证并输出分歧实测报告。',
+        '只读对比提供的候选 A、B、C 差异，围绕目标找出输入边界、权限和兼容性上的行为分歧。提出能区分它们的具体反例、预期和验证步骤，注明未实测项。',
     },
     {
       id: 'judge_synthesis',
       workerId: 'judge_synthesis',
-      title: '三路交叉裁判与融合终态合入',
-      access: writeAccess,
+      title: '比较三份候选并列出验证结果',
+      access: 'read',
       dependsOn: ['verifier_a', 'verifier_b', 'verifier_c', 'diff_tester', 'candidate_a', 'candidate_b', 'candidate_c'],
-      instruction:
-        '客观对比候选 A、B、C 三路的审计结论、三路分歧判别测试矩阵、git status 与完整 diff，选出最干净完整、回归风险最低的胜出方案（明确写出 WINNER: A / B / C 及 POLISH_NEEDED: YES / NO）；吸收另外两路在负面边界、错误文案或兼容性上的优势补齐全部残余缺口，跑满全套相关测试确认全绿后给出最终交付摘要。\n\n原始目标：\n' +
-        goal.slice(0, 4000),
+      instruction: '只读对比候选 A、B、C 的改动、反例与验证结果。禁止写入、合并，禁止宣称已应用。按用户目标说明取舍、测试和遗留问题。最后单独输出两行，第一行 WINNER: 后填写一个候选字母，第二行 POLISH_NEEDED: 后填写 YES 或 NO。任何实质缺陷尚未解决时标 YES。',
     },
   ];
 
-  const tasks = validatePlan(assignments, workers);
-  return { workers, tasks, finalArtifactTaskId: 'judge_synthesis' };
+  return arenaPlan(workers, assignments, 'judge_synthesis', readOnly);
 }
 
 function verdictJsonContract(verdictChoices: string, criticIds: string[], shipExample: string): string {
@@ -511,6 +508,39 @@ function verdictJsonContract(verdictChoices: string, criticIds: string[], shipEx
     '```',
     'Immediately after the JSON block, write a crisp, scannable Markdown report (executive call, top prioritized action plan, concrete evidence). Keep it tight, blunt, and immediately actionable.',
   ].join('\n');
+}
+
+const analysisTopics: Record<string,string> = {
+  scout_fast:'梳理目标、条件和未知信息', scout_code:'梳理已有材料',
+  scout_tests:'明确判断标准', scout_edge:'识别限制和风险',
+  spec_tester:'独立列出反例和判断依据', diff_tester:'找出影响选择的关键分歧',
+  verifier_a:'复核方案 A', verifier_b:'复核方案 B', verifier_c:'复核方案 C',
+};
+function arenaPlan(workers: Worker[], assignments: Assignment[], finalArtifactTaskId: string, readOnly: boolean) {
+  for (const item of assignments) {
+    if (readOnly) {
+      item.access = 'read';
+      if (analysisTopics[item.id]) item.title=analysisTopics[item.id];
+      if (item.id.startsWith('candidate_')) {
+        item.title = '备选思路 ' + item.id.slice(-1).toUpperCase();
+        const focus = item.id === 'candidate_a' ? '最小可行方案' : item.id === 'candidate_b' ? '独立替代方案' : '边界条件与风险';
+        item.instruction = '只读分析，给出' + focus + '、适用条件和待确认事项。不编辑文件、不执行命令。';
+      } else if (item.id === finalArtifactTaskId) {
+        item.title = '汇总分析与建议';
+        item.instruction = '在只读范围内对比各方意见，用用户能理解的语言给出结论、理由和下一步。不要声称已修改、运行或验收。';
+      } else {
+        item.instruction = '只读分析，围绕“' + item.title + '”给出针对用户目标的依据和可验证建议。没有工作目录时只基于已知材料。不要执行命令、写入或声称已经验证。';
+      }
+      const worker=workers.find(w=>w.id===item.workerId);
+      if(worker && item.title) {
+        worker.name=item.title;
+        worker.role=item.title;
+      }
+    } else if (item.id.startsWith('candidate_')) {
+      item.instruction += ' 在最终版本上用项目测试运行器执行针对本次修改的测试，保留命令及结果。不要提交或合并。';
+    }
+  }
+  return { workers, tasks: validatePlan(assignments, workers), finalArtifactTaskId };
 }
 
 /**
@@ -737,7 +767,6 @@ export function buildContentStudioPlan(
 
 /**
  * Adaptive Fast Arena preset (5 seats, 3 waves, 2 isolated candidate worktrees + blind spec tests):
- * Built for daily engineering fixes (~30s, ~1/3 cost of full 12-seat Arena).
  */
 export function buildShiftArenaFastPlan(
   goal: string,
@@ -759,7 +788,7 @@ export function buildShiftArenaFastPlan(
     seat('candidate_a', 'Candidate A (Surgical)', 'shift-cand-a', 'Surgical'),
     seat('candidate_b', 'Candidate B (Edge-Case)', 'shift-cand-b', 'Edge-Case'),
     seat('spec_tester', 'Blind Spec-Test Author', 'shift-spec-tester', 'Blind Spec'),
-    seat('judge_fast', 'Adversarial Judge & Merger', 'shift-judge-fast', 'Judge'),
+    seat('judge_fast', 'Patch Reviewer', 'shift-judge-fast', 'Judge'),
   ];
 
   const writeAccess: 'read' | 'write' = readOnly ? 'read' : 'write';
@@ -776,7 +805,7 @@ export function buildShiftArenaFastPlan(
     {
       id: 'candidate_a',
       workerId: 'candidate_a',
-      title: '候选实现 A（极简外科派）',
+      title: '候选实现 A（最小改动）',
       access: writeAccess,
       dependsOn: ['scout_fast'],
       instruction:
@@ -785,7 +814,7 @@ export function buildShiftArenaFastPlan(
     {
       id: 'candidate_b',
       workerId: 'candidate_b',
-      title: '候选实现 B（边界防御派）',
+      title: '候选实现 B（边界处理）',
       access: writeAccess,
       dependsOn: ['scout_fast'],
       instruction:
@@ -803,17 +832,14 @@ export function buildShiftArenaFastPlan(
     {
       id: 'judge_fast',
       workerId: 'judge_fast',
-      title: '交叉裁判、反作弊核查与终态合入',
-      access: writeAccess,
+      title: '比较两份候选并列出验证结果',
+      access: 'read',
       dependsOn: ['candidate_a', 'candidate_b', 'spec_tester'],
-      instruction:
-        '对照盲测规格与反作弊检查（禁止删除断言、禁止 .skip/.only、禁止遗留临时文件），评估候选 A 与 B 的真实 diff 与测试证据，选出胜出方案（写明 WINNER: A / B），吸收另一路的边界优势补齐残缺，实测全套相关测试全绿后给出最终交付。\n\n原始目标：\n' +
-        goal.slice(0, 4000),
+      instruction: '只读对比候选 A、B 的改动、反例与验证结果。禁止写入、合并，禁止宣称已应用。按用户目标说明取舍、测试和遗留问题。最后单独输出两行，第一行 WINNER: 后填写一个候选字母，第二行 POLISH_NEEDED: 后填写 YES 或 NO。任何实质缺陷尚未解决时标 YES。',
     },
   ];
 
-  const tasks = validatePlan(assignments, workers);
-  return { workers, tasks, finalArtifactTaskId: 'judge_fast' };
+  return arenaPlan(workers, assignments, 'judge_fast', readOnly);
 }
 
 /**

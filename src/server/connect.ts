@@ -4,7 +4,7 @@ import { Connections } from './connections.js';
 import { ModelCatalogs } from './models.js';
 import { apiRoot } from './provider-endpoints.js';
 import { discoverMagpie } from './magpie.js';
-import { providers, credentialVariable } from './provider-directory.js';
+import { providers, credentialVariable, credentialNameHint } from './provider-directory.js';
 import { connectionInput, fail, modelId, type Kind } from './protocol.js';
 import { viewState } from './view-state.js';
 
@@ -48,6 +48,8 @@ export class Connect {
           baseUrl: p.url,
           configured,
           envDetected: Boolean(envVar),
+          canStoreSecrets: this.connections.canStoreSecrets,
+          suggestedEnvName: credentialNameHint(p.url),
           requiresKey: !configured && !envVar,
           modelCount: p.models.length,
         };
@@ -57,6 +59,8 @@ export class Connect {
   private endpoint(input: unknown): { id: string; created: boolean } {
     const p = connectionInput.parse(input);
     if (!('baseUrl' in p)) fail(400, 'connect_protocol', '请选择服务商或指定 API 地址。');
+    if (p.envName && !process.env[p.envName])
+      fail(409, 'missing_key', 'Shift 未检测到该环境变量。请设置后重新启动 Shift 服务。');
     const url = apiRoot(p.baseUrl, p.kind);
     const same = this.matches(p.kind, url).filter(r => r.label === p.label);
     if (same.length > 1) fail(409, 'choose_account', '同名账户有多个，请在连接设置中选择。');

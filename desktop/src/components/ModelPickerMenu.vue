@@ -60,13 +60,14 @@ const filterInputRef = ref<HTMLInputElement | null>(null);
 const listScrollRef = ref<HTMLElement | null>(null);
 const sourceTabRefs = ref<Record<string, HTMLButtonElement | null>>({});
 
+const availableConnections = computed(() => props.connections.filter((connection) => connection.available));
 const browsedConnection = computed<Connection | null>(() => {
   if (!browsedConnectionId.value) {
-    return props.connections[0] ?? null;
+    return availableConnections.value[0] ?? null;
   }
   return (
-    props.connections.find((c) => c.id === browsedConnectionId.value) ??
-    props.connections[0] ??
+    availableConnections.value.find((c) => c.id === browsedConnectionId.value) ??
+    availableConnections.value[0] ??
     null
   );
 });
@@ -135,6 +136,9 @@ function buildRowsForConnection(conn: Connection, includeSourceBadge = false): M
       });
     }
   }
+
+  // Native clients can withdraw models. Do not offer a stale saved ID as a selectable row.
+  if (catalog && !catalog.allowCustomModel) return rows;
 
   if (reportedDefault && !seen.has(reportedDefault)) {
     seen.add(reportedDefault);
@@ -205,7 +209,7 @@ const visibleRows = computed<MenuModelRow[]>(() => {
         conn.label.toLowerCase().includes(lowerQuery),
     );
     const otherHits: MenuModelRow[] = [];
-    for (const other of props.connections) {
+    for (const other of availableConnections.value) {
       if (other.id === conn.id) continue;
       for (const r of buildRowsForConnection(other, true)) {
         if (
@@ -360,7 +364,7 @@ function switchBrowsedSource(connId: string, focusTab = false): void {
 }
 
 function cycleSourceByOffset(delta: number, focusTab = false): void {
-  const list = props.connections;
+  const list = availableConnections.value;
   if (list.length <= 1) {
     return;
   }
@@ -461,9 +465,9 @@ watch(
     }
     const preferred=props.initialBrowseId || props.selectedConnectionId;
     const initialConnId =
-      preferred && props.connections.some((c) => c.id === preferred)
+      preferred && availableConnections.value.some((c) => c.id === preferred)
         ? preferred
-        : (props.connections[0]?.id ?? '');
+        : (availableConnections.value[0]?.id ?? '');
     browsedConnectionId.value = initialConnId;
     filterQuery.value = '';
     if (initialConnId) {
@@ -471,6 +475,16 @@ watch(
     }
     syncActiveIndexToSelection();
     focusPrimaryControl();
+  },
+);
+
+watch(
+  () => browsedConnection.value?.id,
+  (id) => {
+    if (!props.open || id === browsedConnectionId.value) return;
+    browsedConnectionId.value = id ?? '';
+    filterQuery.value = '';
+    if (id) emit('browse-connection', id);
   },
 );
 
@@ -510,8 +524,8 @@ watch(
       @keydown="handleMenuKeydown"
     >
       <!-- Empty Connections State -->
-      <div v-if="connections.length === 0" class="model-menu-empty">
-        <span>尚未配置模型来源</span>
+      <div v-if="availableConnections.length === 0" class="model-menu-empty">
+        <span>当前没有可用模型。请先在连接设置中添加服务。</span>
       </div>
 
       <template v-else>
@@ -523,7 +537,7 @@ watch(
           @keydown="handleSourceTabKeydown"
         >
           <button
-            v-for="conn in connections"
+            v-for="conn in availableConnections"
             :key="conn.id"
             :ref="(el) => setSourceTabRef(conn.id, el)"
             type="button"

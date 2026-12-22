@@ -32,7 +32,7 @@ const { t } = useI18n();
 import type {
   ApiConnectionKind,
   ApprovalPolicy,
-  ConnectCatalogEntry,
+  ConnectCatalogEntry as CatalogEntry,
   ConnectProviderResult,
   Connection,
   ConnectionCatalogState,
@@ -92,7 +92,13 @@ const catalogSearchInputRef = ref<HTMLInputElement | null>(null);
 
 // ── Primary Searchable Provider Catalog State (GET /api/connect/catalog) ──
 
+type ConnectCatalogEntry = CatalogEntry & { canStoreSecrets?: boolean; suggestedEnvName?: string };
 const catalogEntries = ref<ConnectCatalogEntry[]>([]);
+const canStoreSecrets = computed(() => catalogEntries.value.some(entry => entry.canStoreSecrets === true));
+const providerEnvDrafts = reactive<Record<string, string>>({});
+function validEnvName(value: string): boolean {
+  return /^[A-Z_][A-Z0-9_]{0,127}$/i.test(value) && !/^(?:sk_|oc_sk_|wbk_|ghp_|github_pat_)/i.test(value);
+}
 const catalogLoading = ref(false);
 const catalogError = ref<string | null>(null);
 const catalogQuery = ref('');
@@ -154,7 +160,7 @@ const apiForm = reactive<{
   label: '',
   baseUrl: '',
   model: '',
-  authMode: 'apiKey',
+  authMode: 'envName',
   apiKey: '',
   envName: '',
 });
@@ -220,7 +226,7 @@ function catalogRank(entry: ConnectCatalogEntry): number {
   if (isNative && entry.installed) return 10 + (popularIdx >= 0 ? popularIdx : 9);
   if (entry.configured) return 40 + (popularIdx >= 0 ? popularIdx : 50);
   if (entry.envDetected) return 100 + (popularIdx >= 0 ? popularIdx : 50);
-  if (isNative && !entry.installed) return 180 + (popularIdx >= 0 ? popularIdx : 9);
+  if (isNative && !entry.installed) return 1100 + (popularIdx >= 0 ? popularIdx : 9);
   if (popularIdx >= 0) return 220 + popularIdx;
   return 1000;
 }
@@ -229,8 +235,16 @@ function isNativeOrLocalEntry(entry: ConnectCatalogEntry): boolean {
   return entry.installed !== undefined || entry.id === 'magpie' || entry.id.endsWith('-local');
 }
 
+const matchingCatalog = computed(() => {
+  const q = catalogQuery.value.trim().toLowerCase();
+  return !q ? catalogEntries.value : catalogEntries.value.filter(entry =>
+    [entry.label, entry.id, entry.kind, getConnectionKindLabel(entry.kind), entry.baseUrl]
+      .some(value => value?.toLowerCase().includes(q)),
+  );
+});
+
 const catalogFilterCounts = computed(() => {
-  const list = catalogEntries.value;
+  const list = matchingCatalog.value;
   let native = 0;
   let api = 0;
   let configured = 0;
@@ -243,24 +257,14 @@ const catalogFilterCounts = computed(() => {
 });
 
 const filteredCatalog = computed(() => {
-  const q = catalogQuery.value.trim().toLowerCase();
   const f = catalogFilter.value;
-  const scoped = catalogEntries.value.filter((entry) => {
+  const scoped = matchingCatalog.value.filter((entry) => {
     if (f === 'native') return isNativeOrLocalEntry(entry);
     if (f === 'api') return !isNativeOrLocalEntry(entry);
     if (f === 'configured') return Boolean(entry.configured);
     return true;
   });
-  const base = !q
-    ? scoped
-    : scoped.filter(
-        (entry) =>
-          entry.label.toLowerCase().includes(q) ||
-          entry.id.toLowerCase().includes(q) ||
-          String(entry.kind).toLowerCase().includes(q) ||
-          getConnectionKindLabel(entry.kind).toLowerCase().includes(q),
-      );
-  return [...base].sort((a, b) => catalogRank(a) - catalogRank(b));
+  return scoped.sort((a, b) => catalogRank(a) - catalogRank(b));
 });
 
 const apiConnections = computed(() =>
@@ -441,7 +445,7 @@ function getMemberLabels(groupConnId: string): string[] {
 
 function scrollFormIntoView(): void {
   void nextTick(() => {
-    formSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    formSectionRef.value?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
   });
 }
 
@@ -472,11 +476,13 @@ function handleCatalogRowClick(entry: ConnectCatalogEntry): void {
     void submitProviderConnect(entry);
     return;
   }
-  // Key provider: ONLY show masked key prompt; never send credentials until user clicks connect
+  // Wait for explicit confirmation before sending credentials.
   if (expandedKeyProviderId.value === entry.id) {
     expandedKeyProviderId.value = null;
     return;
   }
+  keyRevealProviderId.value = null;
+  if (!canStoreSecrets.value) providerEnvDrafts[entry.id] ??= entry.suggestedEnvName ?? '';
   expandedKeyProviderId.value = entry.id;
   void nextTick(() => {
     const input = document.getElementById(`connect-key-${entry.id}`) as HTMLInputElement | null;
@@ -490,22 +496,27 @@ async function submitProviderConnect(entry: ConnectCatalogEntry): Promise<void> 
   }
   providerConnectErrors[entry.id] = null;
 
-  let apiKey: string | undefined;
-  if (entry.requiresKey) {
-    const rawKey = (providerKeyDrafts[entry.id] ?? '').trim();
-    if (!rawKey) {
-      providerConnectErrors[entry.id] = '请输入 API Key';
-      return;
-    }
-    apiKey = rawKey;
+  const useVariable = entry.requiresKey && !canStoreSecrets.value;
+  const envName = useVariable ? providerEnvDrafts[entry.id]?.trim() ?? '' : '';
+  const apiKey = entry.requiresKey && canStoreSecrets.value ? providerKeyDrafts[entry.id]?.trim() : undefined;
+  if (useVariable && (!entry.baseUrl || !validEnvName(envName))) {
+    providerConnectErrors[entry.id] = t('请只填写环境变量名，切勿粘贴密钥。', 'Enter only the variable name. Never paste a key here.');
+    return;
+  }
+  if (entry.requiresKey && !useVariable && !apiKey) {
+    providerConnectErrors[entry.id] = t('请输入 API Key', 'Enter your API key');
+    return;
   }
 
   connectingProviderId.value = entry.id;
   try {
-    const result = await shiftApi.connectProvider({
-      providerId: entry.id,
-      ...(apiKey ? { apiKey } : {}),
-    });
+    const result = useVariable
+      ? await requestApi<ConnectProviderResult>('/api/connect', {
+          method: 'POST',
+          body: JSON.stringify({ kind: entry.kind, baseUrl: entry.baseUrl, label: entry.label, envName }),
+        })
+      : await shiftApi.connectProvider({ providerId: entry.id, ...(apiKey ? { apiKey } : {}) });
+    delete providerEnvDrafts[entry.id];
     delete providerKeyDrafts[entry.id];
     providerConnectErrors[entry.id] = null;
     if (expandedKeyProviderId.value === entry.id) {
@@ -529,7 +540,7 @@ function resetApiForm(): void {
   apiForm.label = '';
   apiForm.baseUrl = '';
   apiForm.model = '';
-  apiForm.authMode = 'apiKey';
+  apiForm.authMode = canStoreSecrets.value ? 'apiKey' : 'envName';
   apiForm.apiKey = '';
   apiForm.envName = '';
   customGatewayMoreOpen.value = false;
@@ -603,7 +614,7 @@ async function startEditConnection(conn: Connection): Promise<void> {
       apiForm.label = cfg.label;
       apiForm.baseUrl = cfg.baseUrl ?? '';
       apiForm.model = cfg.model ?? '';
-      apiForm.authMode = cfg.envName ? 'envName' : 'apiKey';
+      apiForm.authMode = cfg.envName || !canStoreSecrets.value ? 'envName' : 'apiKey';
       apiForm.apiKey = '';
       apiForm.envName = cfg.envName ?? '';
       customGatewayMoreOpen.value = true;
@@ -836,9 +847,14 @@ async function submitConnectionForm(): Promise<void> {
         connSubmitting.value = false;
         return;
       }
-      const hasNewApiKey = apiForm.authMode === 'apiKey' && apiForm.apiKey.trim().length > 0;
+      const hasNewApiKey = canStoreSecrets.value && apiForm.authMode === 'apiKey' && apiForm.apiKey.trim().length > 0;
       const hasNewEnvName = apiForm.authMode === 'envName' && apiForm.envName.trim().length > 0;
       const clearCred = isEditing && editingClearCredential.value;
+      if (!clearCred && hasNewEnvName && !validEnvName(apiForm.envName.trim())) {
+        connFormError.value = t('请只填写环境变量名，切勿粘贴密钥。', 'Enter only the variable name. Never paste a key here.');
+        connSubmitting.value = false;
+        return;
+      }
 
       if (
         isEditing &&
@@ -883,6 +899,10 @@ async function submitConnectionForm(): Promise<void> {
 
     void loadConnectCatalog();
     emit('connection-saved', saved);
+    if (!saved.available) {
+      connFormError.value = t('连接已保存，暂时不可用。请检查客户端安装状态或确认环境变量已设置，并重启 Shift 服务。', 'Saved, but the connection is unavailable. Check the client or environment variable and restart the Shift service.');
+      return;
+    }
     emit(
       'toast',
       isEditing
@@ -1038,9 +1058,26 @@ watch(
     if (!isOpen) {
       keyRevealProviderId.value = null;
       apiKeyVisible.value = false;
+      expandedKeyProviderId.value = null;
+      apiForm.apiKey = '';
+      catalogQuery.value = '';
+      catalogFilter.value = 'all';
+      for (const drafts of [providerKeyDrafts, providerEnvDrafts, providerConnectErrors]) {
+        for (const key of Object.keys(drafts)) delete drafts[key];
+      }
     }
   },
 );
+
+watch(canStoreSecrets, (available) => {
+  if (!available) {
+    apiForm.apiKey = '';
+    apiKeyVisible.value = false;
+    apiForm.authMode = 'envName';
+  } else if (!apiForm.envName && !editingHadEnvName.value) {
+    apiForm.authMode = 'apiKey';
+  }
+});
 
 // ── Persistent Permission Rules (Deny > Ask > Allow) ─────────────────────
 
@@ -1053,9 +1090,9 @@ const newRuleScope = ref<PermissionRuleScope>('workspace');
 const newRulePattern = ref('');
 
 function effectLabel(effect: PermissionRuleEffect): string {
-  if (effect === 'deny') return '拦截';
-  if (effect === 'ask') return '询问';
-  return '允许';
+  if (effect === 'deny') return t('拦截', 'Block');
+  if (effect === 'ask') return t('询问', 'Ask');
+  return t('允许', 'Allow');
 }
 
 function effectTone(effect: PermissionRuleEffect): 'fail' | 'wait' | 'done' {
@@ -1181,6 +1218,7 @@ watch(
 );
 
 watch(advancedOpen, (isOpen) => {
+  if (isOpen) scrollFormIntoView();
   if (isOpen && !providersLoaded.value && !providersLoading.value) {
     void loadProviders();
   }
@@ -1243,10 +1281,10 @@ watch(advancedOpen, (isOpen) => {
                   @click="emit('approvalPolicy', 'ask')"
                 >
                   <div class="exec-policy-card-top">
-                    <span class="exec-policy-name">{{ t('逐项确认', 'Ask Each Time') }}</span>
+                    <span class="exec-policy-name">{{ t('更改前询问', 'Ask before changes') }}</span>
                     <Check v-if="approvalPolicy === 'ask'" :size="14" class="exec-policy-check" aria-hidden="true" />
                   </div>
-                  <span class="exec-policy-desc">{{ t('只读命令自动放行，文件写入与变更命令弹窗确认。', 'Auto-allow read-only commands; ask before file writes & mutations.') }}</span>
+                  <span class="exec-policy-desc">{{ t('常用只读操作自动执行。修改文件或执行其他命令前先询问。', 'Allow common read-only actions. Ask before edits and other commands.') }}</span>
                 </button>
                 <button
                   type="button"
@@ -1261,7 +1299,7 @@ watch(advancedOpen, (isOpen) => {
                     <span class="conn-chip" data-tone="done">{{ t('推荐', 'Recommended') }}</span>
                     <Check v-if="approvalPolicy === 'auto-edit'" :size="14" class="exec-policy-check" aria-hidden="true" />
                   </div>
-                  <span class="exec-policy-desc">{{ t('自动批准工作区文件写入与测试 / 构建命令，其余命令弹窗确认。', 'Auto-approve workspace edits and test/build commands; ask on others.') }}</span>
+                  <span class="exec-policy-desc">{{ t('可修改项目文件、运行常用测试和构建。执行其他命令前询问。', 'Allow project edits and common tests and builds. Ask before other commands.') }}</span>
                 </button>
                 <button
                   type="button"
@@ -1276,101 +1314,108 @@ watch(advancedOpen, (isOpen) => {
                     <ShieldCheck :size="13" class="exec-policy-shield" aria-hidden="true" />
                     <Check v-if="approvalPolicy === 'auto'" :size="14" class="exec-policy-check" aria-hidden="true" />
                   </div>
-                  <span class="exec-policy-desc">{{ t('自动批准常规写入与命令，高危指令与敏感文件仍强制确认。', 'Auto-allow routine edits & commands; dangerous commands & secrets stay hard-blocked.') }}</span>
+                  <span class="exec-policy-desc">{{ t('自动修改文件并运行常规命令。仅在信任项目时使用。', 'Allow edits and routine commands. Use only for projects you trust.') }}</span>
                 </button>
               </div>
               <div class="exec-guardrail-box">
                 <ShieldAlert :size="14" class="exec-guardrail-icon" aria-hidden="true" />
                 <p class="exec-guardrail-copy">
-                  支持单会话、目标模式、隔离工作树与多 Agent 并行自动继承；只读命令（<code class="exec-code">git status</code>、<code class="exec-code">rg</code>）全模式自动放行；
-                  <code class="exec-code">rm -rf</code>、<code class="exec-code">git push --force</code>、<code class="exec-code">sudo</code>、<code class="exec-code">.env</code> / 私钥写入与越界写盘始终强制拦截，并自动剥离 API Key 环境变量。
+                  {{ executionMode === 'plan'
+                    ? t('当前为只读规划。审批设置在切回执行任务后生效。', 'Plan Only is active. Approval settings apply when you return to Run Tasks.')
+                    : t('高风险操作仍受保护。已保存的权限规则优先于默认设置。', 'High-risk actions remain protected. Saved rules take priority over these defaults.') }}
                 </p>
               </div>
             </div>
 
-            <div class="exec-rules-section">
-              <div class="exec-policy-head">
-                <span class="exec-heading">权限规则</span>
-                <span class="exec-shortcut">优先级：拦截 &gt; 询问 &gt; 允许</span>
-              </div>
-              <p class="exec-sub">
-                按命令前缀或路径通配符持久化控制权限，审批弹窗点击「始终允许」时会自动写入此处。
-              </p>
+            <details class="exec-rules-disclosure">
+              <summary>
+                {{ t('高级权限规则', 'Advanced permission rules') }}
+                <span v-if="permissionRules.length"> · {{ permissionRules.length }}</span>
+              </summary>
+              <div class="exec-rules-section">
+                <div class="exec-policy-head">
+                  <span class="exec-shortcut">{{ t('优先执行拦截规则，再处理询问和允许。', 'Block rules take priority, followed by Ask and Allow.') }}</span>
+                </div>
+                <p class="exec-sub">
+                  {{ t('可按命令前缀或文件路径设置规则。审批时选择「始终允许」的规则也会显示在这里。', 'Match a command prefix or a file path. Rules saved with Always Allow appear here too.') }}
+                </p>
 
-              <form class="exec-rule-form" @submit.prevent="handleAddPermissionRule">
-                <select
-                  v-model="newRuleEffect"
-                  class="exec-select exec-rule-effect"
-                  aria-label="规则动作"
-                >
-                  <option value="allow">允许</option>
-                  <option value="ask">询问</option>
-                  <option value="deny">拦截</option>
-                </select>
-                <input
-                  v-model="newRulePattern"
-                  type="text"
-                  class="exec-rule-input mono"
-                  placeholder="run_command(npm run dev *) 或 write_file(docs/**)"
-                  aria-label="权限规则表达式"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <select
-                  v-if="workspacePath"
-                  v-model="newRuleScope"
-                  class="exec-select exec-rule-scope"
-                  aria-label="作用范围"
-                >
-                  <option value="workspace">当前项目</option>
-                  <option value="global">全局</option>
-                </select>
-                <button
-                  type="submit"
-                  class="btn btn-secondary interactive exec-rule-add-btn"
-                  :disabled="permissionRuleSubmitting || !newRulePattern.trim()"
-                >
-                  <Plus :size="13" aria-hidden="true" />
-                  <span>添加</span>
-                </button>
-              </form>
-
-              <div v-if="permissionRuleError" class="conn-card-error" role="alert">
-                {{ permissionRuleError }}
-              </div>
-
-              <div v-if="permissionRulesLoading && permissionRules.length === 0" class="exec-rules-empty">
-                正在读取权限规则…
-              </div>
-              <div v-else-if="permissionRules.length === 0" class="exec-rules-empty">
-                暂无自定义规则。示例：<code class="exec-code">run_command(git push *)</code> 设为拦截，或 <code class="exec-code">run_command(cargo check *)</code> 设为允许。
-              </div>
-              <div v-else class="exec-rules-list" role="list" aria-label="已配置的权限规则">
-                <div
-                  v-for="rule in permissionRules"
-                  :key="rule.id"
-                  role="listitem"
-                  class="exec-rule-row"
-                >
-                  <span class="conn-chip" :data-tone="effectTone(rule.effect)">
-                    {{ effectLabel(rule.effect) }}
-                  </span>
-                  <span class="exec-rule-pattern mono">{{ rule.pattern }}</span>
-                  <span class="exec-rule-scope-tag">
-                    {{ rule.scope === 'workspace' ? '项目' : '全局' }}
-                  </span>
-                  <button
-                    type="button"
-                    class="icon-btn interactive exec-rule-del"
-                    :aria-label="`删除规则 ${rule.pattern}`"
-                    title="移除规则"
-                    @click="handleDeletePermissionRule(rule)"
+                <form class="exec-rule-form" @submit.prevent="handleAddPermissionRule">
+                  <select
+                    v-model="newRuleEffect"
+                    class="exec-select exec-rule-effect"
+                    aria-label="规则动作"
                   >
-                    <Trash2 :size="13" aria-hidden="true" />
+                    <option value="allow">{{ effectLabel('allow') }}</option>
+                    <option value="ask">{{ effectLabel('ask') }}</option>
+                    <option value="deny">{{ effectLabel('deny') }}</option>
+                  </select>
+                  <input
+                    v-model="newRulePattern"
+                    type="text"
+                    class="exec-rule-input mono"
+                    placeholder="run_command(npm run dev *)"
+                    aria-label="权限规则表达式"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <select
+                    v-if="workspacePath"
+                    v-model="newRuleScope"
+                    class="exec-select exec-rule-scope"
+                    aria-label="作用范围"
+                  >
+                    <option value="workspace">{{ t('当前项目', 'Project') }}</option>
+                    <option value="global">{{ t('全局', 'Global') }}</option>
+                  </select>
+                  <span v-else class="exec-sub">{{ t('全局', 'Global') }}</span>
+                  <button
+                    type="submit"
+                    class="btn btn-secondary interactive exec-rule-add-btn"
+                    :disabled="permissionRuleSubmitting || !newRulePattern.trim()"
+                  >
+                    <Plus :size="13" aria-hidden="true" />
+                    <span>{{ t('添加', 'Add') }}</span>
                   </button>
+                </form>
+
+                <div v-if="permissionRuleError" class="conn-card-error" role="alert">
+                  {{ permissionRuleError }}
+                </div>
+
+                <div v-if="permissionRulesLoading && permissionRules.length === 0" class="exec-rules-empty">
+                  {{ t('正在读取权限规则…', 'Loading rules…') }}
+                </div>
+                <div v-else-if="permissionRules.length === 0" class="exec-rules-empty">
+                  {{ t('暂无自定义规则。', 'No saved rules.') }}
+                </div>
+                <div v-else class="exec-rules-list" role="list" aria-label="已配置的权限规则">
+                  <div
+                    v-for="rule in permissionRules"
+                    :key="rule.id"
+                    role="listitem"
+                    class="exec-rule-row"
+                  >
+                    <span class="conn-chip" :data-tone="effectTone(rule.effect)">
+                      {{ effectLabel(rule.effect) }}
+                    </span>
+                    <span class="exec-rule-pattern mono">{{ rule.pattern }}</span>
+                    <span class="exec-rule-scope-tag">
+                      {{ rule.scope === 'workspace' ? t('项目', 'Project') : t('全局', 'Global') }}
+                    </span>
+                    <button
+                      type="button"
+                      class="icon-btn interactive exec-rule-del"
+                      :aria-label="t('删除规则 ', 'Delete rule ') + rule.pattern"
+                      title="移除规则"
+                      @click="handleDeletePermissionRule(rule)"
+                    >
+                      <Trash2 :size="13" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
+            </details>
           </div>
           <div v-else key="connections" class="modal-body">
             <!-- ── 1. Primary Compact Searchable Provider Picker ──────── -->
@@ -1382,7 +1427,7 @@ watch(advancedOpen, (isOpen) => {
                   v-model="catalogQuery"
                   type="text"
                   class="connect-search-input"
-                  placeholder="搜索服务商、本机订阅客户端或本地模型（如 Claude / DeepSeek / Ollama）"
+                  :placeholder="t('搜索服务商、客户端或本地模型', 'Search providers, clients or local models')"
                   aria-label="搜索服务商或本机客户端"
                   autocomplete="off"
                   spellcheck="false"
@@ -1420,7 +1465,7 @@ watch(advancedOpen, (isOpen) => {
                   :class="{ 'connect-filter-pill--active': catalogFilter === 'all' }"
                   @click="catalogFilter = 'all'"
                 >
-                  全部 <span class="mono">{{ catalogFilterCounts.all }}</span>
+                  {{ t('全部', 'All') }} <span class="mono">{{ catalogFilterCounts.all }}</span>
                 </button>
                 <button
                   type="button"
@@ -1430,7 +1475,7 @@ watch(advancedOpen, (isOpen) => {
                   :class="{ 'connect-filter-pill--active': catalogFilter === 'native' }"
                   @click="catalogFilter = 'native'"
                 >
-                  本机订阅 / 本地 <span class="mono">{{ catalogFilterCounts.native }}</span>
+                  {{ t('本机订阅 / 本地', 'Clients & local') }} <span class="mono">{{ catalogFilterCounts.native }}</span>
                 </button>
                 <button
                   type="button"
@@ -1440,10 +1485,10 @@ watch(advancedOpen, (isOpen) => {
                   :class="{ 'connect-filter-pill--active': catalogFilter === 'api' }"
                   @click="catalogFilter = 'api'"
                 >
-                  API 服务商 <span class="mono">{{ catalogFilterCounts.api }}</span>
+                  {{ t('API 服务商', 'API') }} <span class="mono">{{ catalogFilterCounts.api }}</span>
                 </button>
                 <button
-                  v-if="catalogFilterCounts.configured > 0"
+                  v-if="catalogFilterCounts.configured > 0 || catalogFilter === 'configured'"
                   type="button"
                   role="tab"
                   class="connect-filter-pill interactive"
@@ -1451,7 +1496,7 @@ watch(advancedOpen, (isOpen) => {
                   :class="{ 'connect-filter-pill--active': catalogFilter === 'configured' }"
                   @click="catalogFilter = 'configured'"
                 >
-                  已就绪 <span class="mono">{{ catalogFilterCounts.configured }}</span>
+                  {{ t('已配置', 'Configured') }} <span class="mono">{{ catalogFilterCounts.configured }}</span>
                 </button>
               </div>
 
@@ -1471,7 +1516,13 @@ watch(advancedOpen, (isOpen) => {
               </div>
 
               <div v-else-if="filteredCatalog.length === 0" class="conn-empty connect-list-pad">
-                {{ catalogQuery.trim() ? '无匹配的服务商，可在下方展开“自定义网关与高级配置”手动接入' : '当前分类下暂无条目' }}
+                {{ catalogQuery.trim() ? t('没有匹配的服务商。', 'No matching providers.') : t('当前分类下暂无条目。', 'No services in this category.') }}
+                <button v-if="catalogFilter !== 'all' && catalogFilterCounts.all" type="button" class="btn btn-ghost interactive conn-mini-btn" @click="catalogFilter = 'all'">
+                  {{ t('查看全部匹配项', 'Show all matches') }}
+                </button>
+                <button v-else type="button" class="btn btn-ghost interactive conn-mini-btn" @click="advancedOpen = true; scrollFormIntoView()">
+                  {{ t('添加自定义服务', 'Add a custom provider') }}
+                </button>
               </div>
 
               <div v-else class="connect-catalog-list" role="list" aria-label="服务商列表">
@@ -1500,11 +1551,11 @@ watch(advancedOpen, (isOpen) => {
                         class="meta-tag"
                       >{{ getConnectionKindLabel(entry.kind) }}</span>
                       <span v-if="entry.installed === false" class="conn-chip" data-tone="fail">
-                        未安装客户端
+                        {{ t('未安装客户端', 'Client not installed') }}
                       </span>
                       <span v-else-if="entry.configured" class="conn-chip" data-tone="done">
                         <Check :size="11" aria-hidden="true" />
-                        <span>{{ entry.installed ? '已检测客户端' : '已配置' }}</span>
+                        <span>{{ entry.installed ? t('已检测客户端', 'Client detected') : t('已配置', 'Configured') }}</span>
                         <template v-if="entry.modelCount > 0">
                           · {{ entry.modelCount }}
                         </template>
@@ -1514,18 +1565,18 @@ watch(advancedOpen, (isOpen) => {
                         class="conn-chip"
                         data-tone="run"
                       >
-                        环境变量已就绪
+                        {{ t('已检测环境变量', 'Variable detected') }}
                       </span>
                       <span
                         v-else-if="!entry.requiresKey"
                         class="conn-chip"
                         data-tone="run"
                       >
-                        可直接连接
+                        {{ t('本地服务', 'Local service') }}
                       </span>
                       <span v-else class="connect-key-hint">
                         <KeyRound :size="12" aria-hidden="true" />
-                        <span>API Key</span>
+                        <span>{{ canStoreSecrets ? 'API Key' : t('环境变量', 'Environment') }}</span>
                       </span>
                     </button>
 
@@ -1536,7 +1587,7 @@ watch(advancedOpen, (isOpen) => {
                       disabled
                       title="请先在本机安装并登录该官方 CLI 客户端，然后点击上方刷新"
                     >
-                      未安装
+                      {{ t('未安装', 'Not installed') }}
                     </button>
                     <button
                       v-else-if="!entry.requiresKey"
@@ -1548,10 +1599,10 @@ watch(advancedOpen, (isOpen) => {
                     >
                       {{
                         connectingProviderId === entry.id
-                          ? '连接中…'
+                          ? t('连接中…', 'Connecting…')
                           : entry.configured
-                            ? '使用'
-                            : '连接'
+                            ? t('使用', 'Use')
+                            : t('连接', 'Connect')
                       }}
                     </button>
                     <template v-else>
@@ -1571,18 +1622,33 @@ watch(advancedOpen, (isOpen) => {
                         :aria-expanded="expandedKeyProviderId === entry.id"
                         @click="handleCatalogRowClick(entry)"
                       >
-                        {{ expandedKeyProviderId === entry.id ? '收起' : entry.configured ? '更新密钥' : '填写密钥' }}
+                        {{ expandedKeyProviderId === entry.id ? t('收起', 'Collapse') : canStoreSecrets ? t('填写密钥', 'Enter key') : t('设置变量', 'Set variable') }}
                       </button>
                     </template>
                   </div>
 
-                  <!-- Inline Masked Key Prompt (NEVER sends until user selects Connect) -->
+                  <p v-if="entry.requiresKey && expandedKeyProviderId === entry.id && !canStoreSecrets" class="connect-env-note">
+                    {{ t('此服务无法保存密钥。请在运行 Shift 的电脑上设置环境变量，重启 Shift 后在下方填写变量名。密钥将用于访问', 'Set an environment variable on the computer running Shift, restart Shift, then enter its name below. Your key will be used for') }}
+                    <code>{{ entry.baseUrl }}</code>
+                  </p>
                   <form
                     v-if="entry.requiresKey && expandedKeyProviderId === entry.id"
                     class="connect-key-form"
                     @submit.prevent="submitProviderConnect(entry)"
                   >
-                    <div class="key-input-wrap">
+                    <input
+                      v-if="!canStoreSecrets"
+                      :id="`connect-key-${entry.id}`"
+                      v-model="providerEnvDrafts[entry.id]"
+                      type="text"
+                      autocomplete="off"
+                      spellcheck="false"
+                      class="field-input mono connect-key-input"
+                      :placeholder="t('环境变量名，勿粘贴密钥', 'Variable name only')"
+                      :aria-label="entry.label + t(' 环境变量名', ' variable name')"
+                      :disabled="connectingProviderId === entry.id"
+                    />
+                    <div v-else class="key-input-wrap">
                       <input
                         :id="`connect-key-${entry.id}`"
                         v-model="providerKeyDrafts[entry.id]"
@@ -1609,7 +1675,7 @@ watch(advancedOpen, (isOpen) => {
                       class="btn btn-primary interactive conn-mini-btn"
                       :disabled="connectingProviderId !== null"
                     >
-                      {{ connectingProviderId === entry.id ? '连接中…' : '连接' }}
+                      {{ connectingProviderId === entry.id ? t('连接中…', 'Connecting…') : t('连接', 'Connect') }}
                     </button>
                     <button
                       type="button"
@@ -2019,7 +2085,7 @@ watch(advancedOpen, (isOpen) => {
                       ? `编辑连接：${editingConnectionLabel}`
                       : editingGroupId
                         ? `编辑路由分组：${editingGroupLabel}`
-                        : '自定义网关与高级配置'
+                        : t('自定义网关与高级配置', 'Custom providers and advanced settings')
                   }}
                 </span>
               </button>
@@ -2132,7 +2198,7 @@ watch(advancedOpen, (isOpen) => {
                   </div>
 
                   <div class="form-row-grid">
-                    <div v-if="apiForm.authMode === 'apiKey'">
+                    <div v-if="canStoreSecrets && apiForm.authMode === 'apiKey'">
                       <label class="field-label" for="api-key">
                         {{ editingConnectionId && editingHasStoredKey ? '新 API Key（留空保留）' : 'API Key（可选）' }}
                       </label>
@@ -2161,14 +2227,17 @@ watch(advancedOpen, (isOpen) => {
                       </div>
                     </div>
                     <div v-else>
-                      <label class="field-label" for="api-env">环境变量名</label>
+                      <label class="field-label" for="api-env">{{ t('环境变量名', 'Environment variable name') }}</label>
                       <input
                         id="api-env"
                         v-model="apiForm.envName"
+                        :aria-describedby="!canStoreSecrets ? 'api-env-note' : undefined"
+                        autocomplete="off"
+                        spellcheck="false"
                         type="text"
                         class="field-input mono"
                         :disabled="Boolean(editingConnectionId && editingClearCredential)"
-                        placeholder="DEEPSEEK_API_KEY"
+                        :placeholder="t('只填变量名，勿粘贴密钥', 'Variable name only')"
                         @input="handleCredentialInput"
                       />
                     </div>
@@ -2189,6 +2258,9 @@ watch(advancedOpen, (isOpen) => {
                     </div>
                   </div>
 
+                  <p v-if="!canStoreSecrets" id="api-env-note" class="exec-sub">
+                    {{ t('设置环境变量后请重启 Shift 服务。无需密钥的本地服务可留空。', 'Restart Shift after setting the variable. Leave blank for local services without authentication.') }}
+                  </p>
                   <div class="gateway-more-bar">
                     <button
                       type="button"
@@ -2198,7 +2270,7 @@ watch(advancedOpen, (isOpen) => {
                     >
                       <ChevronDown v-if="customGatewayMoreOpen" :size="14" aria-hidden="true" />
                       <ChevronRight v-else :size="14" aria-hidden="true" />
-                      <span>名称、环境变量与更多选项</span>
+                      <span>{{ canStoreSecrets ? t('名称、凭据与更多选项', 'Name, credentials and more') : t('名称与更多选项', 'Name and more') }}</span>
                     </button>
                     <button
                       v-if="canDiscoverMagpie"
@@ -2240,7 +2312,7 @@ watch(advancedOpen, (isOpen) => {
                       </div>
                     </div>
 
-                    <div>
+                    <div v-if="canStoreSecrets">
                       <label class="field-label" for="api-auth-mode">凭据方式</label>
                       <select
                         id="api-auth-mode"
@@ -2825,6 +2897,13 @@ watch(advancedOpen, (isOpen) => {
   white-space: nowrap;
 }
 
+.exec-rules-disclosure summary {
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--ink);
+  padding: 10px 0;
+}
 .exec-rules-section {
   display: flex;
   flex-direction: column;
@@ -3149,6 +3228,15 @@ watch(advancedOpen, (isOpen) => {
   flex-shrink: 0;
 }
 
+.connect-env-note {
+  margin: 0;
+  padding: 2px 12px 6px 32px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.connect-env-note code { color: var(--ink); }
 .connect-key-form {
   display: flex;
   align-items: center;

@@ -136,6 +136,10 @@ export function executable(
   });
 }
 export class Connections {
+  get canStoreSecrets(): boolean {
+    return Boolean(this.secrets);
+  }
+
   constructor(
     private store: Store,
     private secrets?: SecretStorage,

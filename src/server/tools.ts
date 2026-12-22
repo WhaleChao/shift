@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
 import { fail, planItems, reason, type Data, type StoredSession } from './protocol.js';
+import { testRunner, testTree, testOutputPassed } from './team-arena.js';
 import { withMutation } from './workspace-access.js';
 import {
   assessCommandRisk,
@@ -371,6 +372,7 @@ export async function runTool(
 ) {
   ctx.signal.throwIfAborted();
   const emit = (kind: string, data: Data) => ctx.emit(kind, { id: callId, name, ...data });
+  let testEvidence: Data | undefined;
   emit('tool.start', {
     detail: typeof input === 'object' && input ? String((input as Data).path ?? '') : '',
   });
@@ -539,7 +541,20 @@ export async function runTool(
           if (!cmdOutcome.allow) {
             throw new Error(cmdOutcome.reason ? `用户拒绝执行命令：${cmdOutcome.reason}` : '用户拒绝执行命令。');
           }
-          result = await withMutation(root, ctx.signal, () => command(root, program, args, ctx.signal));
+          result = await withMutation(root, ctx.signal, async () => {
+            const record = !!ctx.session.teamId && (ctx.session.mode === 'isolated' || ctx.allowVerifyCommands) &&
+              testRunner(program, args);
+            if (record) testEvidence = { testId: createHash('sha256').update(JSON.stringify([program,args])).digest('hex') };
+            const before = record ? await testTree(root) : null;
+            const output = await command(root, program, args, ctx.signal);
+            if (testEvidence) {
+              const after = before && await testTree(root);
+              testEvidence.checkedTree = before && before === after ? before : null;
+              testEvidence.testsPassed = output.exitCode === 0 && !output.timedOut && !output.truncated &&
+                testOutputPassed(output.stdout + '\n' + output.stderr);
+            }
+            return output;
+          });
           break;
         }
         default:
@@ -548,13 +563,14 @@ export async function runTool(
     }
     const output = JSON.stringify(result);
     emit('tool.result', {
+      ...testEvidence,
       output,
       ok: name !== 'run_command' || (result as { exitCode: number | null }).exitCode === 0,
     });
     return output;
   } catch (e) {
     const output = reason(e);
-    if (!ctx.signal.aborted) emit('tool.result', { ok: false, output });
+    if (!ctx.signal.aborted) emit('tool.result', { ...testEvidence, ok: false, output });
     ctx.signal.throwIfAborted();
     return JSON.stringify({ error: output });
   }

@@ -15,6 +15,7 @@ import {
   githubRepo,
   githubSources,
   rankedSkills,
+  marketRanking,
   marketHash,
   RepositorySnapshots,
   revisionPattern,
@@ -121,9 +122,12 @@ export class SkillMarket {
       return value;
     });
   }
-  discover(page: number, refresh = false) {
+  discover(page: number, refresh = false, requested = 'all-time') {
     z.number().int().min(1).max(10000).parse(page);
-    return this.cached('ranked:' + page, 30 * 60000, refresh, (signal) => rankedSkills(this.net, page, signal));
+    const ranking = marketRanking.parse(requested);
+    const ttl = ranking === 'all-time' ? 30 : 5;
+    return this.cached('ranked:' + ranking + ':' + page, ttl * 60000, refresh,
+      (signal) => rankedSkills(this.net, page, signal, ranking));
   }
   async installedDetail(id: string) {
     const row = this.record(id);

@@ -21,7 +21,7 @@ import EmployeePortrait from './EmployeePortrait.vue';
 import ResultDocument from './ResultDocument.vue';
 import type { PreviewTarget } from '@/utils/preview';
 import ProviderGlyph from './ProviderGlyph.vue';
-import { requestApi, shiftApi, type TeamFileOverlap } from '@/services/api';
+import { requestApi, shiftApi, ShiftApiError, type TeamFileOverlap } from '@/services/api';
 import type {
   ApprovalPolicy,
   Assignment,
@@ -105,11 +105,34 @@ const run = ref<TeamRun | null>(null);
 const goal=computed(()=>props.goalText);
 const custom = ref(false);
 const preset = ref<'default' | TeamPreset>('default');
-const autoChoice = computed(() => props.selection ?? null);
+function hasConnection(id?: string): boolean {
+  return props.connections.some(c => c.available && (!id || c.id === id));
+}
+const autoChoice = computed(() => props.selection && hasConnection(props.selection.connectionId) ? props.selection : null);
+const templateOptions = computed(() => [
+  { id: 'roast-code', name: t('代码评审', 'Code review') },
+  { id: 'yc-pitch', name: t('创业想法评审', 'Pitch review') },
+  { id: 'content-studio', name: t('内容策划', 'Content planning') },
+] as const);
+const templateSelection = computed(() => !custom.value && templateOptions.value.some(v => v.id === preset.value) ? preset.value : '');
+function changeTemplate(event: Event): void {
+  const option = templateOptions.value.find(v => v.id === (event.target as HTMLSelectElement).value);
+  setPresetMode(option?.id ?? 'default');
+}
 const planned = ref(false);
 const singleSplitOptIn = ref(false);
 const planner = ref<ModelSelection | null>(null);
 const workers = ref<Worker[]>([]);
+const usesPreferred = computed(()=>!custom.value && preset.value==='default');
+const assignedSkills = computed(()=>custom.value ? workers.value.flatMap(w=>w.skillId ? [w.skillId] : []) : []);
+watch(()=>props.employees,list=>{
+  for (const w of [...workers.value]) {
+    if(!w.employeeId) continue;
+    const employee=list.find(e=>e.id===w.employeeId && e.skillId && e.skillId===w.skillId);
+    if(!employee) { removeSeat(w.id); error.value=t('常用代理已失效，请检查分工。','A saved agent became unavailable. Check the assignments.'); }
+    else w.name=employee.name;
+  }
+});
 const workerOptionsOpen = reactive<Record<string, boolean>>({});
 const manual = ref<Assignment[]>([]);
 const editing = ref<Assignment[] | null>(null);
@@ -124,7 +147,9 @@ const panelChoice = ref<TeamPanelTab | null>(null);
 const taskDetailOriginTab = ref<'office' | 'board' | 'members' | 'dependencies'>('office');
 const verdict = computed(() => (run.value ? parseVerdictFromRun(run.value) : null));
 const runPresetBadge = computed(() => getPresetBadge(run.value?.preset));
-const panel = computed<TeamPanelTab>(() => panelChoice.value ?? 'office');
+const panel = computed<TeamPanelTab>(() =>
+  panelChoice.value ?? (run.value?.status === 'completed' ? (verdict.value ? 'verdict' : 'results') : 'office'),
+);
 function openTaskDetail(taskId: string, origin: 'office' | 'board' | 'members' | 'dependencies') {
   selectedTaskId.value = taskId;
   taskDetailOriginTab.value = origin;
@@ -155,6 +180,10 @@ async function changeEmployee(e: TeamEmployee, action: 'rename' | 'remove') {
 const addWorkerButton = ref<HTMLButtonElement | null>(null);
 function assignMember(e: TeamEmployee, button: HTMLElement) {
   if (!e.skillId || workers.value.some(w => w.employeeId === e.id)) return;
+  if (!hasConnection()) {
+    emit('settings');
+    return;
+  }
   const selection = autoChoice.value?.model ? autoChoice.value : workers.value[0] ?? planner.value;
   if (selection?.model) {
     workers.value.push({id:createUuid(),employeeId:e.id,name:e.name,skillId:e.skillId,connectionId:selection.connectionId,model:selection.model});
@@ -169,7 +198,12 @@ function assignMember(e: TeamEmployee, button: HTMLElement) {
   }
 }
 async function includeEmployee(e: TeamEmployee): Promise<boolean> {
-  if (!custom.value) return false;
+  if (usesPreferred.value) return false;
+  if (!custom.value) {
+    emit('configure');
+    emit('toast',t('当前分工有固定成员。请切换到自动或自定义分工后再加入代理。','This team has fixed roles. Choose Auto or Custom to add an agent.'),'neutral');
+    return true;
+  }
   emit('configure');
   await nextTick();
   if (addWorkerButton.value) assignMember(e, addWorkerButton.value);
@@ -372,6 +406,10 @@ function removeSeat(id: string): void {
 }
 
 function openPicker(id: string, e: MouseEvent): void {
+  if (!hasConnection()) {
+    emit('settings');
+    return;
+  }
   pendingEmployee.value=null;
   anchor.value = e.currentTarget as HTMLElement;
   picker.value = id;
@@ -645,6 +683,7 @@ watch(
       beginNew();
       workers.value=[]; planner.value=null; manual.value=[]; planned.value=false; singleSplitOptIn.value=false;
       custom.value = false;
+      preset.value='default';
     }
   },
 );
@@ -682,7 +721,11 @@ async function mutate(url: string, body: object): Promise<boolean> {
     void refresh();
     return true;
   } catch (e) {
-    emit('configure');error.value = e instanceof Error ? e.message : String(e);
+    emit('configure');
+    error.value = e instanceof ShiftApiError && e.code === 'arena_isolation_required'
+      ? t('并行修改需要没有待提交改动的 Git 项目。请退出已有的隔离工作区，或改用只读规划、自动分工。',
+          'Arena edits need a clean Git project outside an existing isolated workspace. Choose Plan Only or Auto instead.')
+      : e instanceof Error ? e.message : String(e);
     return false;
   } finally {
     busy.value = false;
@@ -690,6 +733,16 @@ async function mutate(url: string, body: object): Promise<boolean> {
 }
 
 async function create(): Promise<void> {
+  if (!hasConnection()) {
+    emit('settings');
+    return;
+  }
+  if (custom.value && (workers.value.some(w => !hasConnection(w.connectionId)) ||
+      (planned.value && planner.value && !hasConnection(planner.value.connectionId)))) {
+    emit('configure');
+    error.value = t('有成员的连接不可用，请重新选择模型。', 'A team connection is unavailable. Choose another model.');
+    return;
+  }
   if (!complete.value) {
     emit('configure');error.value='请补全所选模型的分工。';return;
   }
@@ -722,7 +775,7 @@ async function create(): Promise<void> {
     goal: cleanGoal,
     automatic: true,
     ...(preset.value !== 'default' ? { preset: preset.value } : {}),
-    ...(props.preferredEmployees.length ? { preferredEmployeeIds: props.preferredEmployees } : {}),
+    ...(usesPreferred.value && props.preferredEmployees.length ? { preferredEmployeeIds: props.preferredEmployees } : {}),
     selection: autoChoice.value,
     mode: mode.value,
     workspacePath: workspace.value,
@@ -758,7 +811,7 @@ async function changeTeamApprovalPolicy(policy: ApprovalPolicy): Promise<void> {
   try {
     const updated = await shiftApi.setTeamApprovalPolicy(run.value.id, policy);
     if (!disposed && run.value?.id === updated.id) applyRun(updated);
-    emit('toast', `团队审批策略已切换为「${policy === 'auto' ? '全自动' : policy === 'auto-edit' ? '自动编辑' : '逐项确认'}」`, 'done');
+    emit('toast', `团队审批策略已切换为「${policy === 'auto' ? '全自动' : policy === 'auto-edit' ? '自动编辑' : '更改前询问'}」`, 'done');
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -828,9 +881,13 @@ async function createWithPreset(targetPreset: 'default' | TeamPreset, overrideGo
     emit('toast', t('请先输入目标或想法', 'Enter a goal or idea first'), 'neutral');
     return false;
   }
+  if (!hasConnection()) {
+    emit('settings');
+    return false;
+  }
   const choice = autoChoice.value?.model
     ? autoChoice.value
-    : run.value?.workers[0]
+    : run.value?.workers[0] && hasConnection(run.value.workers[0].connectionId)
       ? { connectionId: run.value.workers[0].connectionId, model: run.value.workers[0].model }
       : null;
   if (!choice?.model) {
@@ -839,12 +896,12 @@ async function createWithPreset(targetPreset: 'default' | TeamPreset, overrideGo
   }
   const data = {
     ...(props.parentSessionId ? { parentSessionId: props.parentSessionId } : {}),
-    ...(props.readOnly && targetPreset === 'arena' ? { readOnly: true } : {}),
+    ...(props.readOnly ? { readOnly: true } : {}),
     approvalPolicy: props.approvalPolicy ?? 'ask',
     goal: cleanGoal,
     automatic: true as const,
     ...(targetPreset !== 'default' ? { preset: targetPreset } : {}),
-    ...(props.preferredEmployees.length ? { preferredEmployeeIds: props.preferredEmployees } : {}),
+    ...(targetPreset==='default' && props.preferredEmployees.length ? { preferredEmployeeIds: props.preferredEmployees } : {}),
     selection: choice,
     mode: mode.value,
     workspacePath: workspace.value,
@@ -853,7 +910,7 @@ async function createWithPreset(targetPreset: 'default' | TeamPreset, overrideGo
   if (ok) {
     custom.value = false;
     preset.value = 'default';
-    panelChoice.value = 'office';
+    panelChoice.value = null;
   }
   return ok;
 }
@@ -864,17 +921,14 @@ function setPresetMode(targetPreset: 'default' | TeamPreset): void {
 }
 
 async function launchShipFromVerdict(payload: { prompt: string; preset: 'arena' | 'default' }): Promise<void> {
-  emit(
-    'toast',
-    payload.preset === 'arena'
-      ? t('正在启动 Shift Arena 并行修复团队…', 'Launching Shift Arena parallel fix team…')
-      : t('正在启动并行团队落地交付…', 'Launching parallel build team…'),
-    'done',
-  );
-  await createWithPreset(payload.preset, payload.prompt);
+  if (await createWithPreset(payload.preset, payload.prompt)) {
+    emit('toast', props.readOnly
+      ? t('已启动只读规划，文件不会更改。', 'Read-only planning started. Files will stay unchanged.')
+      : t('已启动并行任务', 'Parallel task started'), 'done');
+  }
 }
 
-defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
+defineExpose({ create, createWithPreset, setPresetMode, includeEmployee, usesPreferred, assignedSkills });
 </script>
 
 <template>
@@ -885,32 +939,46 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
       <!-- ── 1. Compact First-Use Goal Editor ──────────────────────────── -->
       <p v-if="selectedRunId && run?.id !== selectedRunId && !error" class="tw-note" role="status">正在读取分工…</p>
       <form v-else-if="screen === 'new' && !selectedRunId && composing" class="tw-editor" @submit.prevent="create">
-        <fieldset class="assignment-mode">
-          <legend>{{ t('分工方式 & 梦之队模板', 'Team Mode & Dream Team Presets') }}</legend>
-          <label><input type="radio" name="assignment-mode" :checked="!custom && preset === 'default'" @change="custom = false; preset = 'default'" />{{ t('自动分工', 'Auto') }}</label>
-          <label><input type="radio" name="assignment-mode" :checked="!custom && preset === 'roast-code'" @change="custom = false; preset = 'roast-code'" />{{ t('代码毒舌评审', 'Code Roast') }}</label>
-          <label><input type="radio" name="assignment-mode" :checked="!custom && preset === 'yc-pitch'" @change="custom = false; preset = 'yc-pitch'" />{{ t('YC 投委会', 'YC Pitch') }}</label>
-          <label><input type="radio" name="assignment-mode" :checked="!custom && preset === 'content-studio'" @change="custom = false; preset = 'content-studio'" />{{ t('爆款内容工坊', 'Content Studio') }}</label>
-          <label><input type="radio" name="assignment-mode" :checked="!custom && preset === 'arena-fast'" @change="custom = false; preset = 'arena-fast'" />{{ t('Arena 极速 (5席)', 'Arena Fast (5-seat)') }}</label>
-          <label><input type="radio" name="assignment-mode" :checked="!custom && preset === 'arena'" @change="custom = false; preset = 'arena'" />{{ t('Arena 全量 (12席)', 'Arena Full (12-seat)') }}</label>
-          <label><input type="radio" name="assignment-mode" :checked="custom" @change="custom = true" />{{ t('自定义分工', 'Custom') }}</label>
+        <fieldset class="tw-mode-picker">
+          <legend>{{ t('分工方式', 'Collaboration') }}</legend>
+          <div class="tw-mode-options">
+            <label>
+              <input type="radio" name="assignment-mode" :checked="!custom && preset === 'default'" @change="setPresetMode('default')" />
+              <span>{{ t('自动分工', 'Auto') }}<small>{{ t('按目标拆分任务', 'Split work by goal') }}</small></span>
+            </label>
+            <label>
+              <input type="radio" name="assignment-mode" :checked="custom" @change="custom = true" />
+              <span>{{ t('自定义分工', 'Custom') }}<small>{{ t('指定成员、模型与职责', 'Pick models and roles') }}</small></span>
+            </label>
+            <label>
+              <input type="radio" name="assignment-mode" :checked="!custom && preset === 'arena-fast'" @change="setPresetMode('arena-fast')" />
+              <span>Arena Fast<small>{{ t('对照 2 个候选方案', 'Compare 2 candidates') }}</small></span>
+            </label>
+            <label>
+              <input type="radio" name="assignment-mode" :checked="!custom && preset === 'arena'" @change="setPresetMode('arena')" />
+              <span>Arena<small>{{ t('对照 3 个候选方案并交叉检查', 'Cross-check 3 candidates') }}</small></span>
+            </label>
+          </div>
+          <label class="tw-template-picker">
+            <span>{{ t('或用任务模板', 'Or use a template') }}</span>
+            <select :value="templateSelection" @change="changeTemplate">
+              <option value="">{{ t('不使用模板', 'No template') }}</option>
+              <option v-for="option in templateOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
+            </select>
+          </label>
         </fieldset>
-        <p v-if="!custom && preset === 'arena-fast'" class="tw-note">
-          {{ t('Shift Arena 极速对抗（5 席 · 2 路隔离工作树）：快速侦察 → 外科派 vs 边界派并行实现 + 盲写规格测试 → 交叉裁判合入，兼顾高性价比与极速交付。', 'Shift Arena Fast (5 seats, 2 isolated worktrees): fast scout → surgical vs. edge-case rival builds + blind spec tests → cross-audit merge.') }}
+        <p v-if="readOnly" class="tw-note">{{ t('只读规划已开启。成员只会分析和提出建议，不会改动文件。', 'Plan Only is on. Agents can analyze and suggest changes without editing files.') }}</p>
+        <p v-else-if="!custom && (preset === 'arena-fast' || preset === 'arena')" class="tw-note">
+          {{ t('并行修改需要干净的 Git 项目。候选改动独立保存，完成后可查看检查结果再决定是否应用。', 'Arena edits need a clean Git project. Review checks and isolated changes before applying them.') }}
         </p>
-        <p v-else-if="!custom && preset === 'arena'" class="tw-note">
-          {{ t('Shift Arena 对抗编排：独立工作树多路并行实现 → 规格测试与差分对测挑刺 → 终审择优合并。', 'Shift Arena: parallel isolated worktree candidates → blind spec & differential tests → cross-audit synthesis.') }}
+        <p v-if="templateSelection" class="tw-note">
+          {{ templateSelection === 'roast-code'
+            ? t('从产品、架构和测试三个角度只读评审项目。', 'Review product, architecture and test coverage without editing files.')
+            : templateSelection === 'yc-pitch'
+              ? t('分别评估需求、增长和定价，找出值得验证的假设。', 'Review demand, growth and pricing to identify assumptions worth testing.')
+              : t('从开场、标题和观众反馈三个角度打磨选题。', 'Refine your topic through opening hooks, titles and audience feedback.') }}
         </p>
-        <p v-else-if="!custom && preset === 'roast-code'" class="tw-note">
-          {{ t('代码毒舌评审团：Garry Tan 产品视角 + 极简架构官 + Matt Pocock TDD 同步只读审视，出可分享 PNG 裁决卡，支持一键切换 Arena 自动修复。', 'Code Roast & Fix: Garry Tan gstack + Minimalist Architect + Matt Pocock TDD audit in parallel, export PNG Verdict Card, and 1-click Arena fix.') }}
-        </p>
-        <p v-else-if="!custom && preset === 'yc-pitch'" class="tw-note">
-          {{ t('YC 投委会审讯（无需代码）：3 位像素评委 60 秒判录用/候补/淘汰，出毒舌评分卡，一键把重写后的官网与 MVP 原型做出来。', 'YC Pitch Panel (no code required): 3 pixel critics score & roast your idea, export PNG Verdict Card, and 1-click build the MVP Landing Page.') }}
-        </p>
-        <p v-else-if="!custom && preset === 'content-studio'" class="tw-note">
-          {{ t('爆款内容工作室（无需代码）：黄金 3 秒导演 + 标题封面官 + 毒舌观众同步拆解选题，出 5 组爆款方案，一键生成完整分镜脚本。', 'Viral Content Studio (no code required): 3s Hook Director + Title/Cover Lead + Candid Viewer sharpen your angle, then 1-click generate the storyboard script.') }}
-        </p>
-        <details v-if="employees.length" class="my-employees"><summary>常用代理 · {{ employees.length }}</summary>
+        <details v-if="employees.length && (custom || usesPreferred)" class="my-employees"><summary>常用代理 · {{ employees.length }}</summary>
           <div v-for="e in employees" :key="e.id" class="staff-row"><EmployeePortrait :identity="e.id" />
             <template v-if="editingEmployee===e.id"><input v-model="employeeName" aria-label="代理名称" maxlength="100" @keydown.enter.prevent="changeEmployee(e,'rename')" />
               <button type="button" class="tw-link" :disabled="busy || !employeeName.trim()" @click="changeEmployee(e,'rename')">保存</button>
@@ -924,18 +992,20 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
         <div id="team-custom" v-if="custom" class="tw-custom">
         <section class="tw-block">
           <header>
-            <h3>执行模型</h3>
+            <h3>{{ t('执行模型', 'Worker models') }}</h3>
             <button
               type="button"
               ref="addWorkerButton" class="tw-link tw-add-worker"
               @click="openPicker('@add-worker', $event)"
             >
-              <Plus :size="15" />添加执行模型
+              <Plus :size="15" />{{ hasConnection() ? t('添加执行模型', 'Add worker model') : t('连接模型', 'Connect a model') }}
             </button>
           </header>
 
           <p v-if="workers.length === 0" class="tw-note">
-            从你的已配置模型中选择 1 个即可直接执行该目标；选择多个时可手动分工或使用规划模型拆解。
+            {{ hasConnection()
+              ? t('一个模型可独立完成任务。多个模型可手动分工，也可交给规划模型拆解。', 'One model can work alone. For multiple models, assign tasks yourself or use a planner.')
+              : t('先连接一个可用的模型，同一模型也可以分配给多个成员。', 'Connect a model first. Several team members can use the same model.') }}
           </p>
 
           <div v-for="(w, i) in workers" :key="w.id" class="tw-worker">
@@ -1086,6 +1156,13 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
       <!-- ── 3. Per-Run Interactive DAG + Task Detail View ─────────────── -->
       <div v-else-if="run && run.id === selectedRunId" class="tw-run-view">
         <h3 class="tw-run-goal">{{ run.goal }}</h3>
+        <section v-if="run.arenaReview && run.arenaReview.status!=='read-only'" class="tw-review" role="status">
+          <span>{{ run.arenaReview.summary }}</span>
+          <button v-if="run.arenaReview.deliverySessionId" type="button" class="tw-link"
+            @click="emit('changes', run.arenaReview.deliverySessionId)">
+            {{ t('查看选中改动', 'Review selected changes') }}
+          </button>
+        </section>
 
         <div class="tw-progress" role="status">
           <span :data-status="run.status" class="tw-dot"></span>
@@ -1103,7 +1180,7 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
               :aria-label="t('团队审批策略', 'Team approval policy')"
               @change="changeTeamApprovalPolicy(($event.target as HTMLSelectElement).value as ApprovalPolicy)"
             >
-              <option value="ask">{{ t('逐项确认', 'Ask each time') }}</option>
+              <option value="ask">{{ t('更改前询问', 'Ask before changes') }}</option>
               <option value="auto-edit">{{ t('自动编辑', 'Auto-edit') }}</option>
               <option value="auto">{{ t('全自动（高危确认）', 'Full Auto (guardrails)') }}</option>
             </select>
@@ -1220,7 +1297,7 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
             <p v-if="!latestOutputs.length" class="tw-note">还没有已完成的子任务。</p>
             <section v-for="out in latestOutputs.filter(o => o.final || o.attempt.artifacts?.length)" :key="out.task.id" class="team-delivery">
               <header><h4>{{ out.task.title || out.task.instruction }}</h4>
-                <button v-if="run.workspacePath" type="button" class="tw-link" @click="emit('changes',out.attempt.sessionId)">工作区改动</button>
+                <button v-if="run.workspacePath && !run.arenaReview && out.task.access !== 'read'" type="button" class="tw-link" @click="emit('changes',out.attempt.sessionId)">工作区改动</button>
                 <button type="button" class="tw-link" @click="viewSession(out.attempt.sessionId)">查看过程<ArrowUpRight :size="13" /></button></header>
               <ResultDocument :text="out.final ? out.attempt.result : ''" :session-id="out.attempt.sessionId" :turn-id="out.attempt.turnId" @preview="target=>emit('preview',target)" />
             </section>
@@ -1519,6 +1596,51 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee });
 </template>
 
 <style scoped>
+.tw-mode-picker {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.tw-mode-picker legend { font-size: 13px; font-weight: 600; padding: 0 0 8px; }
+.tw-mode-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(146px, 50% - 4px)), 1fr));
+  gap: 8px;
+}
+.tw-mode-options label, .tw-review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tw-mode-options label { cursor: pointer; }
+.tw-mode-options label:hover { background: var(--bg-subtle); }
+.tw-mode-options label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: var(--accent);
+}
+.tw-mode-options input { flex: none; margin: 0; accent-color: var(--accent); }
+.tw-mode-options small { display: block; font-size: 12px; color: var(--muted); }
+.tw-template-picker, .tw-review { flex-wrap: wrap; justify-content: space-between; }
+.tw-template-picker { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.tw-template-picker select {
+  color: var(--ink);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 6px;
+  font: inherit;
+  max-width: 100%;
+}
+
 .tw-overlap-banner {
   margin-bottom: 12px;
   padding: 9px 11px;

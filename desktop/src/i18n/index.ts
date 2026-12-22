@@ -14,7 +14,7 @@ function detectInitialLocale(): Locale {
     /* ignore storage errors */
   }
   const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
-  return nav.toLowerCase().startsWith('zh') ? 'zh-CN' : 'zh-CN';
+  return nav.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
 }
 
 export const currentLocale = ref<Locale>(detectInitialLocale());
@@ -96,8 +96,8 @@ export const DREAM_TEAM_STARTERS: DreamTeamStarter[] = [
     tagEn: 'NO CODE · PITCH COMMITTEE',
     titleZh: 'YC 投委会毒舌审讯',
     titleEn: 'YC Pitch & MVP Roast',
-    descZh: '扔进一句话点子，3 位像素大佬 60 秒判录用/淘汰，一键把重写版官网和 MVP 直接做出来',
-    descEn: 'Drop any startup idea for a 60s Admit/Reject panel, then 1-click ship an interactive Landing Page & MVP',
+    descZh: '从用户需求、定价和增长三个角度评审想法，再决定是否制作原型',
+    descEn: 'Review demand, pricing and growth before deciding whether to build a prototype',
     sampleGoalZh: '评审我的产品点子：我想做一个给独立开发者和内容创作者用的本地像素 AI 梦之队工作台，帮他们用便宜模型并行评审代码、商业想法和爆款脚本。请毫不留情拆穿伪需求与商业短板。',
     sampleGoalEn: 'Roast my startup idea: a local open-source pixel AI dream team studio that lets solo builders run parallel code audits, startup pitch panels, and viral script critiques on cheap models. Tear down every flaw.',
     seatsZh: ['Garry Tan · 合伙人', '第一性原理投资人', '增长与定价官'],
@@ -114,8 +114,8 @@ export const DREAM_TEAM_STARTERS: DreamTeamStarter[] = [
     titleEn: 'Viral Content Studio',
     descZh: '钩子导演 + 标题封面官 + 毒舌观众同步打磨，出 5 组爆款方案，一键生成完整分镜脚本',
     descEn: 'Hook Director + Title/Cover Lead + Brutal Viewer sharpen your topic into 5 viral angles + full storyboard',
-    sampleGoalZh: '帮我策划一条 60 秒开源项目发布视频（面向 B 站 / X / 小红书）：主题是「把行业大佬招进本地像素办公室，花不到 1 块钱帮我毒舌评审并直接修好代码」。给出最强 3 秒钩子和 5 组标题封面。',
-    sampleGoalEn: 'Plan a 60-second launch video for X & YouTube: "I hired a pixel AI dream team on my laptop for $0.05 to roast my startup and ship the fix live." Nail the 3-second hook and 5 title+thumbnail combos.',
+    sampleGoalZh: '帮我策划一条 60 秒开源项目视频，演示多个代理如何同时找到并复现一个问题。给出前 3 秒的开场和 5 组标题封面。',
+    sampleGoalEn: 'Plan a 60-second open source demo showing how parallel agents find and reproduce a bug. Suggest an opening and five title and thumbnail options.',
     seatsZh: ['黄金 3 秒导演', '标题封面增长官', '毒舌观众评委'],
     seatsEn: ['3s Hook Director', 'Title & Cover Lead', 'Candid Viewer'],
     seeds: ['shift-hook-director', 'shift-title-growth', 'shift-viewer-critic'],

@@ -8,13 +8,17 @@ export interface Source {
   stars?: number;
   source: string;
 }
+export type MarketRanking = 'all-time' | 'trending' | 'hot';
 export interface Hit {
+  description?: string | null;
+  change?: number | null;
   repository: string;
   name: string;
   installs: number | null;
   source: string;
 }
 export interface DiscoverPage {
+  ranking: MarketRanking;
   skills: Hit[];
   page: number;
   hasNext: boolean;
@@ -69,7 +73,8 @@ function post<T>(route: string, input: object) {
 }
 
 export const marketApi = {
-  discover: (page = 1) => get<DiscoverPage>('discover', { page: String(page) }),
+  discover: (page = 1, ranking: MarketRanking = 'all-time', refresh = false) =>
+    get<DiscoverPage>('discover', { page: String(page), ranking, ...(refresh ? { refresh: '1' } : {}) }),
   installed: () => get<Employee[]>('installed'),
   installedDetail: (id: string) => get<Detail>('installed-detail', { id }),
   update: (id: string) => get<UpdateCheck>('update', { id }),

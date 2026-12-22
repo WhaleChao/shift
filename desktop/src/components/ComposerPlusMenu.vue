@@ -65,7 +65,7 @@ const showGitIsolation = computed(
   () => !props.isContinuingSession && Boolean(props.workspacePath),
 );
 
-const showSkillsSection = computed(() => !props.parallel && !props.isContinuingSession);
+const canPickDirectly = computed(() => !props.parallel && !props.isContinuingSession);
 
 const filteredSkills = computed(() => {
   const q = skillQuery.value.trim().toLowerCase();
@@ -314,9 +314,8 @@ watch(
         <Check v-if="mode === 'isolated' && !planning" :size="15" class="plus-item-check" aria-hidden="true" />
       </button>
 
-      <template v-if="showSkillsSection">
         <button
-          v-if="skills.length > 0"
+          v-if="canPickDirectly && skills.length > 0"
           type="button"
           role="menuitem"
           data-menu-item="skills"
@@ -345,7 +344,6 @@ watch(
           </span>
           <ChevronRight :size="14" class="plus-item-arrow" aria-hidden="true" />
         </button>
-      </template>
     </div>
 
     <!-- Skills Sub-View -->

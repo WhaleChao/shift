@@ -328,7 +328,7 @@ export function getApprovalPolicyLabel(policy: string | null | undefined): strin
     case 'auto':
       return bi('全自动', 'Full Auto');
     default:
-      return bi('逐项确认', 'Ask');
+      return bi('更改前询问', 'Ask before changes');
   }
 }
 
