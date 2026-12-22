@@ -55,7 +55,7 @@ npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-
 npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz arena "修复重试退避的边界 bug" --tier fast
 ```
 
-内置 4 个轻量 MCP 工具（`shift_arena_solve`、`shift_parallel_run`、`shift_run_status`、`shift_connections`），自动识别 `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY`、本机已登录原生客户端与本地 Ollama。
+内置 4 个轻量 MCP 工具（`shift_arena_solve`、`shift_parallel_run`、`shift_run_status`、`shift_connections`），自动识别 `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `AIMLAPI_API_KEY`、本机已登录原生客户端与本地 Ollama。
 
 ### 2. macOS / Linux / Windows · 一行命令启动本地 Web 工作台（免克隆、免下 Electron）
 

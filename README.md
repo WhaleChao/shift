@@ -55,7 +55,7 @@ npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-
 npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz arena "Fix retry backoff edge case" --tier fast
 ```
 
-Exposes four MCP tools (`shift_arena_solve`, `shift_parallel_run`, `shift_run_status`, `shift_connections`). Set `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, or use your already signed-in native CLIs / local Ollama.
+Exposes four MCP tools (`shift_arena_solve`, `shift_parallel_run`, `shift_run_status`, `shift_connections`). Set `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `AIMLAPI_API_KEY`, or use your already signed-in native CLIs / local Ollama.
 
 ### 2. macOS / Linux / Windows · One-Line Local Web Workspace (No Electron download)
 

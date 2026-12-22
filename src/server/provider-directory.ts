@@ -31,5 +31,6 @@ const environment: Record<string, string[]> = {
   'https://api.together.xyz/v1': ['TOGETHER_API_KEY'],
   'https://api.fireworks.ai/inference/v1': ['FIREWORKS_API_KEY'],
   'https://api.cerebras.ai/v1': ['CEREBRAS_API_KEY'],
+  'https://api.aimlapi.com/v1': ['AIMLAPI_API_KEY'],
 };
 export function credentialVariable(url: string) { return environment[url]?.find(key => !!process.env[key]); }

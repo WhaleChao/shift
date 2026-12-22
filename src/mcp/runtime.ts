@@ -112,6 +112,14 @@ const ENV_PROVIDER_PRESETS: EnvPreset[] = [
     model: 'gemini-2.5-flash',
     priority: 5,
   },
+  {
+    envName: 'AIMLAPI_API_KEY',
+    label: 'AI/ML API (env)',
+    kind: 'openai-compatible',
+    baseUrl: 'https://api.aimlapi.com/v1',
+    model: 'deepseek/deepseek-chat',
+    priority: 6,
+  },
 ];
 
 export class HeadlessShift {

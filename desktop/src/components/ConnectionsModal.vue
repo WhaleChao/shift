@@ -198,6 +198,7 @@ const POPULAR_PROVIDER_ORDER = [
   'magpie',
   'ollama-local',
   'lmstudio-local',
+  'api:aimlapi',
   'api:deepseek',
   'api:opencode-go',
   'api:openai',
