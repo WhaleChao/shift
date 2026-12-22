@@ -51,6 +51,7 @@ export interface Attempt extends TeamModel {
   status: JobStatus;
   error: string | null;
   result: string;
+  arenaTree?: string;
   reportedModel?: string;
   deliverySessionId?: string;
   reportedUsd?: number;
@@ -82,6 +83,7 @@ export interface ArenaReview {
 
 export interface TeamRun {
   arenaReview?: ArenaReview;
+  arenaBaseline?: string;
   automatic?: boolean;
   preset?: TeamPreset;
   approvalPolicy?: 'ask' | 'auto-edit' | 'auto';

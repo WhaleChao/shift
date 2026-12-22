@@ -49,7 +49,7 @@
 # 安装标准便携 Skill（自动兼容 30+ 主流编程 Agent）
 npx skills add chen9965/shift
 
-# 接入零依赖本地 stdio MCP（把重活卸载给便宜模型在隔离 Git Worktree 并行求解）
+# 在当前项目注册 MCP（macOS、Linux 或 WSL）。原生 Windows 请使用下方 JSON。
 claude mcp add shift -- npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz mcp
 
 # 一键检测本机 Agent 并安装 Skill / 输出 MCP 配置
@@ -59,7 +59,37 @@ npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-
 npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz arena "修复重试退避的边界 bug" --tier fast
 ```
 
-内置 4 个轻量 MCP 工具（`shift_arena_solve`、`shift_parallel_run`、`shift_run_status`、`shift_connections`），自动识别 `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `AIMLAPI_API_KEY`、本机已登录原生客户端与本地 Ollama。
+#### Windows 11 接入 Claude Code
+
+确保 PATH 中有 Node.js 24+ 和 `npx`。将下面的 `shift` 项合并到 `%USERPROFILE%\.claude.json` 顶层的 `mcpServers`，保留其他配置。这会对[所有项目](https://code.claude.com/docs/en/mcp#user-scope)生效，与上面的注册命令二选一。
+
+```json
+{
+  "mcpServers": {
+    "shift": {
+      "command": "cmd.exe",
+      "args": ["/d", "/c", "npx", "-y", "https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz", "mcp"],
+      "env": {}
+    }
+  }
+}
+```
+
+重启 Claude Code，在 PowerShell 运行 `claude mcp get shift`，确认状态为 `Connected`。在 Claude Code 输入 `/mcp`，检查是否有 `shift_connections`、`shift_arena_solve`、`shift_parallel_run` 和 `shift_run_status`。开始任务前可调用 `shift_connections` 查看可用模型。
+
+可复用已登录的原生 CLI，或在启动 Claude Code 的环境中设置服务商密钥。请勿把密钥写入 JSON。[v0.3.0](https://github.com/chen9965/shift/blob/v0.3.0/src/mcp/runtime.ts) 自动识别 `DEEPSEEK_API_KEY`、`OPENROUTER_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 和 `GEMINI_API_KEY`。[当前源码](src/mcp/runtime.ts) 还支持自动识别 `AIMLAPI_API_KEY`。
+
+#### MCP 数据流 (v0.3.0)
+
+- **模型服务商**收到各[子代理](https://github.com/chen9965/shift/blob/v0.3.0/src/server/team-plan.ts)的目标、分工和相关技能指令。请求还可包含上游结果、文件引用或节选、该 Shift 会话的历史消息，以及[工具返回](https://github.com/chen9965/shift/blob/v0.3.0/src/server/api-model.ts)的文件内容、代码差异与测试输出。审核模型还可能收到补丁检查结果和代码片段。
+- **MCP 客户端**收到的[运行结果](https://github.com/chen9965/shift/blob/v0.3.0/src/mcp/server.ts)可包含工作目录、摘要、用量和最多四个任务的补丁。客户端可能将这些内容转给自己的模型。调用 `shift_run_status` 时设置 `includeDiff: false` 仅省略该次回复中单列的补丁。
+- **本机存储**包括 Git 工作树和会话、事件数据库（Windows 默认路径为 `%APPDATA%\Shift\data\mcp-runtime\shift.sqlite`）。Shift 不会自动上传整个仓库或数据库。请勿在代理可读的文件和日志中保留密钥。下载软件包、使用原生 CLI 和运行测试时可能另有网络请求。
+
+#### 恢复中断的 Arena 任务（当前源码，v0.3.0 尚未包含）
+
+CLI 启动时会在标准错误流打印任务 ID。原进程退出后，使用同一份本地数据运行 `shift arena --resume <runId>`。若首次指定了 `--data-dir`，恢复时传入相同目录。Web 版打开原会话的并行任务，选择「继续未完成的分工」。
+
+仅支持暂停的 Arena Fast 和 Arena。保留已完成的分支、原模型和审批设置，中断的分支从头执行，会继续消耗模型额度。写入任务需要原项目仍在同一提交、工作区干净，且已完成的候选工作树与记录一致。缺少快照的旧任务无法验证。已取消或失败的任务需要单独处理。请勿让多个实例同时使用同一数据目录。
 
 ### 2. macOS / Linux / Windows · 一行命令启动本地 Web 工作台（免克隆、免下 Electron）
 
@@ -228,7 +258,7 @@ npm run desktop
 | [`desktop/electron`](desktop/electron) | Electron 桌面壳层、系统加密凭据库集成与 Windows 安装接入 |
 | [`experiments/swebench-pro`](experiments/swebench-pro/README.md) | HARD-51 离线评测脚本、51 题记录与成本报告 |
 
-- **本机数据隔离**：所有会话、事件与交付默认留在本地，可通过 `SHIFT_DATA_DIR`、`SHIFT_DESKTOP_USER_DATA`、`SHIFT_DESKTOP_CACHE_DIR` 指定数据盘目录，详见 [SECURITY.md](SECURITY.md)。
+- **本机存储路径**可通过 `SHIFT_DATA_DIR`、`SHIFT_DESKTOP_USER_DATA`、`SHIFT_DESKTOP_CACHE_DIR` 指定。详见 [MCP 数据流](#mcp-数据流-v030) 和 [SECURITY.md](SECURITY.md)。
 - **参与贡献**：欢迎查阅 [CONTRIBUTING.md](CONTRIBUTING.md) 或通过 [Issues](https://github.com/chen9965/shift/issues) 反馈问题与复现结果。
 
 ## 许可证

@@ -9,6 +9,7 @@ import { ApiError, fail, reason, type ApprovalPolicy, type Event } from './proto
 import type { Context, TeamResultQuery } from './tools.js';
 import type { Engine } from './engine.js';
 import { canIsolate } from './git.js';
+import { headCommit } from '../core/worktree.js';
 import { auditWorkspacePatch, formatPatchAuditMarkdown } from '../core/patch-audit.js';
 import { executionDirectory, openWorkSession, sessionFiles } from './work-session.js';
 import { readHandoff, type HandoffFile } from './artifacts.js';
@@ -100,7 +101,7 @@ export class Teams {
     };
     engine.stopDelegated = (sessionId, turnId) => {
       const owned = this.store.db.prepare("SELECT 1 FROM team_runs WHERE id=? AND json_extract(data,'$.parentSessionId')=? AND json_extract(data,'$.status') IN ('running','planning','paused')").get(turnId, sessionId);
-      if (owned) this.act(turnId, { action:'stop', requestId:randomUUID() });
+      if (owned) this.mutate(turnId, { action:'stop', requestId:randomUUID() });
     };
   }
 
@@ -301,7 +302,8 @@ export class Teams {
             const review = run.arenaReview;
             const judge = run.tasks.find(t => t.id === run.finalArtifactTaskId)?.attempts.at(-1);
             const conclusion=visibleText(judge?.result ?? '');
-            const text = review?.status==='read-only' && conclusion ? conclusion
+            const text = judge?.status!=='completed' ? review?.summary ?? '并行工作已停止。'
+              : review?.status==='read-only' && conclusion ? conclusion
               : [review?.summary ?? '并行工作已停止。', conclusion].filter(Boolean).join('\n\n');
             this.store.event(parentId, run.id, 'assistant.message', { text, teamRunId:run.id,
               ...(review?.deliverySessionId ? {deliverySessionId:review.deliverySessionId} : {}) });
@@ -571,6 +573,7 @@ export class Teams {
       await canIsolate(workspacePath));
     if (isArena && !readOnly && !worktreeEligible)
       fail(409, 'arena_isolation_required', '无法安全隔离候选。请选择已经提交、无待处理改动的 Git 分支根目录，或切换只读分析。');
+    const arenaBaseline = isArena && worktreeEligible && workspacePath ? await headCommit(workspacePath) : undefined;
     return this.store.atomic(() => {
       signal?.throwIfAborted();
       const concurrent = existing();
@@ -594,6 +597,7 @@ export class Teams {
         ...(dispatchKey ? {dispatchBatches:[dispatchKey]} : {}),
         ...(caller ? { dispatched:true, conversationModel:{ requestedModel:caller.model, reportedModel:this.reportedModel(caller.id, data.id) } } : {}),
         ...(worktreeEligible ? {worktreeEligible:true} : {}),
+        ...(arenaBaseline ? {arenaBaseline} : {}),
         workspacePath,
         executionPath,
         tasks,
@@ -611,7 +615,35 @@ export class Teams {
     });
   }
 
-  act(id: string, input: unknown) {
+  async act(id: string, input: unknown) {
+    const cmd = teamAction.parse(input);
+    if (cmd.action==='resume' || cmd.action==='retry') {
+      const run=this.get(id);
+      if (arenaRun(run) && !this.store.db.prepare('SELECT 1 FROM team_commands WHERE runId=? AND requestId=?').get(id,cmd.requestId)) {
+        if (run.mode!=='plan') await this.checkArenaWorkspace(run);
+        return this.mutate(id,cmd,run.revision);
+      }
+    }
+    return this.mutate(id,cmd);
+  }
+
+  private async checkArenaWorkspace(run: TeamRun) {
+    const dir=run.workspacePath;
+    if (!run.arenaBaseline || !dir || !run.isolatedWrites || path.relative(dir,await realpath(dir)) ||
+        !await canIsolate(dir) || await headCommit(dir)!==run.arenaBaseline)
+      fail(409,'arena_stale_workspace','原项目缺少恢复记录、有未提交更改或已切换版本。请恢复原项目状态或新建任务。');
+    const saved=await this.arenaSnapshots(run);
+    for (const t of run.tasks) {
+      if (t.status!=='completed' || !/^candidate_[abc]$/.test(t.id)) continue;
+      const state=saved.get(t.id);
+      const attempt=t.attempts.at(-1);
+      if (!state || state.baseline!==run.arenaBaseline || state.tree!==attempt?.arenaTree ||
+          this.store.session(attempt.sessionId).applied)
+        fail(409,'arena_stale_candidate','已完成的候选已改变、已应用或无法核对。请检查工作树后新建任务。');
+    }
+  }
+
+  private mutate(id:string,input:unknown,expectedRevision?:number) {
     const cmd = teamAction.parse(input);
     const fingerprint = signature(cmd);
     const stop: Job[] = [];
@@ -624,6 +656,8 @@ export class Teams {
         if (prior.fingerprint !== fingerprint) fail(409, 'team_conflict', '该操作已用于不同的请求。');
         return run;
       }
+      if (expectedRevision!==undefined && run.revision!==expectedRevision)
+        fail(409,'stale_plan','检查期间任务已变化，请刷新后重试。');
       if (cmd.action === 'stop') {
         if (cmd.taskId) {
           const t = this.task(run, cmd.taskId);
@@ -688,8 +722,16 @@ export class Teams {
         delete run.isolatedWrites;
         run.status = 'planning';
       } else if (cmd.action === 'resume') {
-        if (run.status !== 'paused' || !run.tasks.length)
+        if (run.status !== 'paused' || !run.tasks.length || this.hasLive(run.id))
           fail(409, 'team_state', '没有可继续调度的工作。');
+        if (arenaRun(run)) {
+          if (!run.tasks.some(t=>t.status==='interrupted'||t.status==='queued') ||
+              run.tasks.some(t=>!['completed','interrupted','queued'].includes(t.status)))
+            fail(409,'team_state','失败或已停止的任务需要单独处理。');
+          for (const w of run.workers) this.engine.connections.selection(w.connectionId,w.model);
+          for (const t of run.tasks) if (t.status==='interrupted') t.status='queued';
+          delete run.arenaReview;
+        }
         run.status = 'running';
       }
       this.store.db
@@ -852,6 +894,8 @@ export class Teams {
     const worker = task ? run.workers.find((w) => w.id === task.workerId) : null;
     let directory = run.executionPath ?? run.workspacePath ?? await sessionFiles(this.store, run.parentSessionId ?? run.id);
     const arenaWrite = arenaRun(run) && run.mode !== 'plan';
+    if (arenaWrite && (!run.arenaBaseline || !run.workspacePath || await headCommit(run.workspacePath)!==run.arenaBaseline))
+      throw new Error('原项目的 Git 版本已改变，请重新发起任务。');
     if (arenaWrite && task && task.access !== 'read' && (!this.taskIsolated(run, task) || !/^candidate_[abc]$/.test(task.id)))
       throw new Error('此任务没有独立的候选工作树。请从干净的 Git 项目重新发起。');
     const verifier = arenaWrite && task && /^verifier_[abc]$/.test(task.id);
@@ -883,6 +927,8 @@ export class Teams {
       job.sessionId,
       directory,
     );
+    if (arenaWrite && isolated && session.baseline!==run.arenaBaseline)
+      throw new Error('候选的起始版本与原任务不同，请检查 Git 工作区。');
     if (job.stopped || this.closing) throw new Error('已停止派工。');
     const files: HandoffFile[] = [];
     if (task) {
@@ -989,21 +1035,23 @@ export class Teams {
         }
       }
     }
+    const tree = arenaWrite && isolated && status==='completed' ? (await candidateSnapshot(session)).tree : undefined;
     this.finish(
       job,
       terminal.has(status) ? status : 'interrupted',
       last?.message ? String(last.message) : null,
       events,
-      review,
+      review,tree,
     );
   }
   private turnEvents(sessionId: string, turnId: string) {
     return this.store.turnEvents(sessionId, turnId);
   }
-  private finish(job: Job, status: JobStatus, error: string | null, events: Event[] = [], review?: ArenaReview) {
+  private finish(job: Job, status: JobStatus, error: string | null, events: Event[] = [], review?: ArenaReview, tree?:string) {
     this.jobs.delete(job.sessionId);
     const run = this.get(job.runId);
     if (review && !job.stopped && !this.closing && run.status !== 'cancelled') run.arenaReview = review;
+    if (tree) attemptFor(run,job.taskId)!.arenaTree=tree;
     this.record(run, job.taskId, status, error, events);
     this.save(run);
   }
@@ -1097,10 +1145,15 @@ export class Teams {
         const events = turnId ? this.turnEvents(a.sessionId, String(turnId)) : [];
         const last = events.filter((e) => e.kind === 'status').at(-1)?.data;
         const status = last?.status as JobStatus;
+        // Model text can reach SQLite just before a crash. A missing worktree
+        // snapshot or missing final review must not become a completed node.
+        const unfinishedReceipt = arenaRun(run) && status==='completed' && id!==null &&
+          ((id===run.finalArtifactTaskId && !run.arenaReview) ||
+            (run.mode!=='plan' && /^candidate_[abc]$/.test(id) && !a.arenaTree));
         this.record(
           run,
           id,
-          terminal.has(status) ? status : 'interrupted',
+          !unfinishedReceipt && terminal.has(status) ? status : 'interrupted',
           last?.message ? String(last.message) : terminal.has(status) ? null : '上次派工中断。',
           events,
         );

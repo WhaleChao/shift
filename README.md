@@ -49,7 +49,7 @@
 # Install the portable Shift Arena skill (works across 30+ coding agents)
 npx skills add chen9965/shift
 
-# Connect Shift's headless MCP server (offload tasks to cheaper models in isolated Git worktrees)
+# Register MCP for this project (macOS, Linux or WSL). For native Windows use the JSON below.
 claude mcp add shift -- npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz mcp
 
 # Auto-detect local agents and print/install setup configs
@@ -59,7 +59,37 @@ npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-
 npx -y https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz arena "Fix retry backoff edge case" --tier fast
 ```
 
-Exposes four MCP tools (`shift_arena_solve`, `shift_parallel_run`, `shift_run_status`, `shift_connections`). Set `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `AIMLAPI_API_KEY`, or use your already signed-in native CLIs / local Ollama.
+#### Claude Code on Windows 11
+
+With Node.js 24+ and `npx` on PATH, merge the `shift` entry into the top-level `mcpServers` in `%USERPROFILE%\.claude.json` for [all projects](https://code.claude.com/docs/en/mcp#user-scope). Keep existing entries. Choose this or the CLI registration above.
+
+```json
+{
+  "mcpServers": {
+    "shift": {
+      "command": "cmd.exe",
+      "args": ["/d", "/c", "npx", "-y", "https://github.com/chen9965/shift/releases/download/v0.3.0/shift-run-cli-0.3.0.tgz", "mcp"],
+      "env": {}
+    }
+  }
+}
+```
+
+Restart Claude Code. In PowerShell, run `claude mcp get shift` and look for `Connected`. In Claude Code, open `/mcp` and check for `shift_connections`, `shift_arena_solve`, `shift_parallel_run` and `shift_run_status`. Call `shift_connections` to check available models before starting a task.
+
+Use a signed-in native CLI or set a provider key in the environment that launches Claude Code. Keep secrets out of the JSON. [v0.3.0](https://github.com/chen9965/shift/blob/v0.3.0/src/mcp/runtime.ts) detects `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`. The [source build](src/mcp/runtime.ts) also detects `AIMLAPI_API_KEY`.
+
+#### MCP data flow (v0.3.0)
+
+- **Model provider** — Each [worker](https://github.com/chen9965/shift/blob/v0.3.0/src/server/team-plan.ts) sends its goal, instructions and applicable skills to the selected model. Requests can include upstream results, file references or excerpts, earlier messages in that Shift session and [tool output](https://github.com/chen9965/shift/blob/v0.3.0/src/server/api-model.ts) such as file contents, diffs and test logs. Reviewers may also receive patch audit findings and code excerpts.
+- **MCP client** — [Run results](https://github.com/chen9965/shift/blob/v0.3.0/src/mcp/server.ts) can include workspace paths, summaries, usage and patches from up to four tasks. The client may forward these to its own model. `includeDiff: false` on `shift_run_status` omits the separate patches from that reply only.
+- **Local storage** — Shift keeps Git worktrees and its session/event database (Windows default `%APPDATA%\Shift\data\mcp-runtime\shift.sqlite`) on disk. It does not automatically upload the whole repository or database. Keep secrets out of files and logs that agents can read. Package downloads, native CLIs and test commands can make their own network requests.
+
+#### Resume interrupted Arena work (source checkout, unavailable in v0.3.0)
+
+The CLI prints the run ID to stderr at startup. Once the original process exits, run `shift arena --resume <runId>` with the same local data. Repeat the original `--data-dir` if you used one. On the web, open the parallel task in its conversation and choose **Resume unfinished tasks**.
+
+Only paused Fast and Full Arena runs are eligible. Completed branches, model choices and approvals are preserved. Interrupted steps start over and consume quota. For edits, keep the original repository clean at the same commit and preserve the recorded candidate worktrees. Older write runs without snapshots cannot be verified. Handle failures or cancellations separately. Only one instance can own a data directory at a time.
 
 ### 2. macOS / Linux / Windows · One-Line Local Web Workspace (No Electron download)
 
@@ -228,7 +258,7 @@ Run `node experiments/swebench-pro/ledger.mjs` from a checkout to recount the pu
 | [`desktop/electron`](desktop/electron) | Electron desktop shell, OS encrypted credential vault, and Windows installer integration |
 | [`experiments/swebench-pro`](experiments/swebench-pro/README.md) | HARD-51 offline evaluation harness, 51-task ledger and cost report |
 
-- **Local data paths**: Sessions, events, and receipts remain on disk (`SHIFT_DATA_DIR`, `SHIFT_DESKTOP_USER_DATA`, `SHIFT_DESKTOP_CACHE_DIR`). See [SECURITY.md](SECURITY.md).
+- **Local data paths** — Shift stores sessions, events and receipts on disk (`SHIFT_DATA_DIR`, `SHIFT_DESKTOP_USER_DATA`, `SHIFT_DESKTOP_CACHE_DIR`). See [MCP data flow](#mcp-data-flow-v030) and [SECURITY.md](SECURITY.md).
 - **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [Issues](https://github.com/chen9965/shift/issues).
 
 ## License

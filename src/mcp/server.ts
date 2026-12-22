@@ -19,7 +19,7 @@ const MCP_TOOLS = [
   {
     name: 'shift_arena_solve',
     description:
-      'Run Shift parallel isolated-worktree Arena engine to get flagship-grade coding results on cheaper/faster models (e.g., DeepSeek, GLM, OpenRouter, Ollama). Uses scoped scouts, parallel diverse candidates in isolated Git worktrees, blind spec verification, and cross-audit synthesis — returning the verified unified diff and cost receipt without mutating your working tree.',
+      'Compare independent candidates in a clean Git repository or request read-only analysis. Returns review status, available test evidence, candidate diffs and reported usage. Changes stay in their own worktrees until explicitly applied.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -35,11 +35,11 @@ const MCP_TOOLS = [
           type: 'string',
           enum: ['fast', 'full'],
           description:
-            'fast = 5-seat 3-wave parallel race (2 isolated worktrees + blind spec tests, fast & cheap); full = 12-seat 4-wave Shift Arena v5 (3 isolated worktrees + differential discriminating test matrix, proven 94.12% on HARD-51). Default: fast.',
+            'Fast uses two candidates. Full uses three plus separate reviewers and a comparison of divergent behavior. Default is fast.',
         },
         connectionId: {
           type: 'string',
-          description: 'Optional Shift connection ID, label, or provider kind (auto-selects cheapest configured model if omitted).',
+          description: 'Optional Shift connection ID, label, or provider kind (uses the configured selection if omitted).',
         },
         model: {
           type: 'string',
@@ -51,7 +51,7 @@ const MCP_TOOLS = [
         },
         wait: {
           type: 'boolean',
-          description: 'Wait for completion and return winning diff + receipt (default: true). Set false to run asynchronously and poll with shift_run_status.',
+          description: 'Wait for completion and return candidate diffs and review status (default: true). Set false to run asynchronously and poll with shift_run_status.',
         },
       },
       required: ['goal'],
@@ -77,7 +77,7 @@ const MCP_TOOLS = [
   {
     name: 'shift_run_status',
     description:
-      'Retrieve live progress, task summaries, winning unified Git diff, and token/USD cost receipt of a Shift parallel run.',
+      'Retrieve progress, review status, candidate diffs and reported usage for a Shift run.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -101,7 +101,7 @@ const MCP_TOOLS = [
 const MCP_PROMPTS = [
   {
     name: 'shift-arena-fast',
-    description: 'Solve a bug or feature cheaply and reliably using Shift Fast Arena (2 parallel isolated worktrees + blind spec tests).',
+    description: 'Compare two solutions using Shift Fast Arena in isolated worktrees.',
     arguments: [
       { name: 'goal', description: 'Task or bug description', required: true },
       { name: 'workspacePath', description: 'Repository path (optional)', required: false },
@@ -109,7 +109,7 @@ const MCP_PROMPTS = [
   },
   {
     name: 'shift-arena-full',
-    description: 'Run full 12-seat Shift Arena v5 (3 diverse isolated worktrees + differential test matrix) for complex multi-file bugs.',
+    description: 'Run Full Arena with three independent candidates and separate reviews.',
     arguments: [
       { name: 'goal', description: 'Complex engineering task description', required: true },
       { name: 'workspacePath', description: 'Repository path (optional)', required: false },
@@ -124,6 +124,15 @@ export function formatRunMarkdown(result: RunStatusPayload): string {
     `- **Progress**: ${result.progress.done}/${result.progress.total} tasks completed`,
   ];
   if (result.workspacePath) lines.push(`- **Workspace**: \`${result.workspacePath}\``);
+  if (result.preset === 'arena' || result.preset === 'arena-fast') {
+    const review = result.arenaReview;
+    lines.push('- **Review** ' + (review?.status ?? 'No review recorded'));
+    if (review?.winner) lines.push('- **Selected candidate** ' + review.winner);
+    if (review?.summary) lines.push('', review.summary);
+    if (result.reviewValidity !== 'not-applicable') lines.push('- **Reviewed files** ' + result.reviewValidity);
+    if (result.application !== 'not-applicable') lines.push('- **Application** ' + result.application);
+    if (review?.status === 'checks-passed' && result.application !== 'applied') lines.push('Local tests passed. Check the changes against the goal before applying them.');
+  }
   if (result.execution?.reported) {
     const tokens = `in ${result.execution.input?.toLocaleString() ?? '—'} / out ${result.execution.output?.toLocaleString() ?? '—'}`;
     const usd = result.execution.priced ? ` · $${result.execution.usd.toFixed(4)}` : '';
@@ -135,21 +144,25 @@ export function formatRunMarkdown(result: RunStatusPayload): string {
     lines.push(`- **${task.title}** (${task.worker} · \`${task.model}\`): **${task.status}**${task.error ? ` — ${task.error}` : ''}`);
   }
 
-  if (result.finalSummary) {
-    lines.push('', '## Final Synthesis', '', result.finalSummary);
+  if (result.finalSummary && result.finalSummary !== result.arenaReview?.summary) {
+    lines.push('', result.arenaReview ? '## Model notes' : '## Final Synthesis', '', result.finalSummary);
   }
 
   if (result.diffs.length > 0) {
-    lines.push('', '## Isolated Worktree Diffs');
+    lines.push('', '## Candidate diffs', '', 'This command does not apply changes.');
     for (const d of result.diffs) {
       lines.push(
         '',
         `### ${d.title} (\`${d.taskId}\`, ${d.files.length} file(s))`,
+        ...(d.selected ? ['**Selected candidate**'] : []),
+        ...(d.error ? [d.error] : d.applied !== undefined ? [d.applied ? 'Applied' : 'Not applied'] : []),
+        ...(d.files.length || d.error ? [] : ['No changes']),
         ...d.files.map((f) => `- \`${f.status}\` ${f.path}`),
         '',
         '```diff',
         d.patch.slice(0, 16000),
         '```',
+        ...(d.truncated || d.patch.length > 16000 ? ['Diff preview truncated. Inspect the worktree before applying.'] : []),
       );
     }
   }
@@ -222,7 +235,7 @@ export function createMcpHandler(runtime: HeadlessShift, version: string, defaul
                     role: 'user',
                     content: {
                       type: 'text',
-                      text: `Use the \`shift_arena_solve\` tool with tier="${tier}", workspacePath="${ws}", and goal:\n\n${goal}\n\nReview the returned verified diff and test proof before applying changes.`,
+                      text: `Use the \`shift_arena_solve\` tool with tier="${tier}", workspacePath="${ws}", and goal:\n\n${goal}\n\nCheck the review status and test evidence. Inspect each candidate diff before applying changes.`,
                     },
                   },
                 ],

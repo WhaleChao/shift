@@ -1,13 +1,16 @@
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { headCommit } from '../core/worktree.js';
 import { Store } from '../server/store.js';
 import { Connections } from '../server/connections.js';
 import { SkillMarket } from '../server/market.js';
 import { Engine } from '../server/engine.js';
 import { Teams } from '../server/teams.js';
 import { diff } from '../server/git.js';
+import { candidateSnapshot, isArena } from '../server/team-arena.js';
 import type { ApprovalPolicy, Connection, SecretStorage } from '../server/protocol.js';
 import type { TeamPreset, TeamRun } from '../shared/team.js';
 import { parseVerdictFromRun, type VerdictData } from '../shared/verdict.js';
@@ -28,6 +31,8 @@ export interface RunParallelOptions {
   approvalPolicy?: ApprovalPolicy;
   wait?: boolean;
   timeoutMs?: number;
+  onCreated?: (runId: string) => void;
+  stopOnApproval?: boolean;
 }
 
 export interface RunDiffArtifact {
@@ -37,6 +42,9 @@ export interface RunDiffArtifact {
   files: { path: string; status: string; from?: string }[];
   patch: string;
   truncated: boolean;
+  selected?: boolean;
+  applied?: boolean | null;
+  error?: string;
 }
 
 export interface RunStatusPayload {
@@ -57,6 +65,9 @@ export interface RunStatusPayload {
     error: string | null;
   }[];
   finalSummary: string;
+  arenaReview: TeamRun['arenaReview'] | null;
+  reviewValidity: 'current' | 'changed' | 'unavailable' | 'not-applicable';
+  application: 'applied' | 'unapplied' | 'unknown' | 'not-applicable';
   verdict: VerdictData | null;
   diffs: RunDiffArtifact[];
   execution: TeamRun['execution'] | null;
@@ -138,6 +149,7 @@ export class HeadlessShift {
     market: SkillMarket,
     engine: Engine,
     teams: Teams,
+    private readonly lock: DatabaseSync,
   ) {
     this.dataDir = dataDir;
     this.store = store;
@@ -150,19 +162,34 @@ export class HeadlessShift {
   static async open(options: HeadlessShiftOptions): Promise<HeadlessShift> {
     await mkdir(options.dataDir, { recursive: true });
     const dir = await realpath(options.dataDir);
-    const store = new Store(dir);
-    store.recover();
-    const connections = new Connections(store, options.secrets);
-    const market = new SkillMarket(store);
-    const engine = new Engine(store, connections, market);
-    let instance!: HeadlessShift;
-    const teams = new Teams(engine, (runId) => {
-      if (!instance) return;
-      for (const fn of instance.listeners) fn(runId);
-    });
-    instance = new HeadlessShift(dir, store, connections, market, engine, teams);
-    instance.seedEnvConnections(options.env ?? process.env);
-    return instance;
+    // Same lock as startShift. Acquiring it must precede Store.recover(), which
+    // marks every active turn in the directory as interrupted.
+    const lock = new DatabaseSync(path.join(dir, 'runtime-lock.sqlite'));
+    try {
+      lock.exec('BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS owner(pid INTEGER)');
+    } catch {
+      lock.close();
+      throw new Error('Another Shift process is using this data directory. Close it before resuming.');
+    }
+    let store: Store | undefined;
+    try {
+      store = new Store(dir);
+      store.recover();
+      const connections = new Connections(store, options.secrets);
+      const market = new SkillMarket(store);
+      const engine = new Engine(store, connections, market);
+      let instance!: HeadlessShift;
+      const teams = new Teams(engine, (runId) => {
+        if (!instance) return;
+        for (const fn of instance.listeners) fn(runId);
+      });
+      instance = new HeadlessShift(dir, store, connections, market, engine, teams, lock);
+      instance.seedEnvConnections(options.env ?? process.env);
+      return instance;
+    } catch (err) {
+      try { store?.close(); } finally { lock.close(); }
+      throw err;
+    }
   }
 
   private seedEnvConnections(env: NodeJS.ProcessEnv): void {
@@ -312,16 +339,28 @@ export class HeadlessShift {
       grant,
     );
 
+    options.onCreated?.(created.id);
     if (options.wait === false) {
       return this.getRunStatus(created.id, false);
     }
 
     const timeoutMs = options.timeoutMs ?? 15 * 60 * 1000;
-    await this.waitForTerminal(created.id, timeoutMs);
+    await this.waitForTerminal(created.id, timeoutMs, options.stopOnApproval);
     return this.getRunStatus(created.id, true);
   }
 
-  private waitForTerminal(runId: string, timeoutMs: number): Promise<TeamRun> {
+  async resumeArena(runId: string): Promise<RunStatusPayload> {
+    const saved = this.teams.get(runId);
+    if (!isArena(saved)) throw new Error('Only Fast or Full Arena runs can be resumed.');
+    if (saved.status !== 'paused') throw new Error('Only a paused Arena run can be resumed. Status: ' + saved.status);
+    // Teams performs the consistency checks and requeues eligible work in place.
+    // Do not resolve a new model, seed a new plan or pass any replacement policy.
+    await this.teams.act(runId, { action: 'resume', requestId: randomUUID() });
+    await this.waitForTerminal(runId, 0, true);
+    return this.getRunStatus(runId, true);
+  }
+
+  private waitForTerminal(runId: string, timeoutMs: number, stopOnApproval = false): Promise<TeamRun> {
     const isTerminal = (status: TeamRun['status']) =>
       status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'paused';
 
@@ -330,6 +369,7 @@ export class HeadlessShift {
 
     return new Promise<TeamRun>((resolve, reject) => {
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
       const cleanup = () => {
         this.listeners.delete(onNotify);
         clearTimeout(timer);
@@ -339,6 +379,9 @@ export class HeadlessShift {
         if (settled) return;
         try {
           const latest = this.teams.details(runId);
+          if (stopOnApproval && Object.values(latest.attention ?? {}).some(a => a.approval)) {
+            throw new Error('Approval required. No action was approved. Open the run in Shift using the same data directory.');
+          }
           if (isTerminal(latest.status)) {
             settled = true;
             cleanup();
@@ -355,14 +398,16 @@ export class HeadlessShift {
       };
       this.listeners.add(onNotify);
       const poller = setInterval(check, 250);
-      poller.unref?.();
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(this.teams.details(runId));
-      }, timeoutMs);
-      timer.unref?.();
+      if (timeoutMs > 0) {
+        poller.unref?.();
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(this.teams.details(runId));
+        }, timeoutMs);
+        timer.unref?.();
+      }
     });
   }
 
@@ -390,38 +435,83 @@ export class HeadlessShift {
       (run.finalArtifactTaskId ? run.tasks.find((t) => t.id === run.finalArtifactTaskId) : undefined) ??
       run.tasks.find((t) => t.status === 'completed' && !run.tasks.some((o) => o.dependsOn.includes(t.id))) ??
       run.tasks.at(-1);
-    const finalSummary = finalTask?.attempts.at(-1)?.result?.trim() ?? '';
-    const verdict = parseVerdictFromRun(run);
-
+    const arena = isArena(run);
+    let arenaReview = run.arenaReview ?? null;
+    const selected = arenaReview?.deliverySessionId;
+    let reviewValidity: RunStatusPayload['reviewValidity'] = selected ? 'unavailable' : 'not-applicable';
+    let application: RunStatusPayload['application'] = selected ? 'unknown' : 'not-applicable';
+    let selectedTree: string | null = null;
+    if (selected && arenaReview?.patchSha256) {
+      try {
+        const task = run.tasks.find(t => t.attempts.at(-1)?.sessionId === selected);
+        const session = this.store.session(selected);
+        if (task?.status === 'completed' && session.teamId === run.id &&
+            task.id === 'candidate_' + arenaReview.winner?.toLowerCase()) {
+          const snapshot = await candidateSnapshot(session);
+          selectedTree = snapshot.baseline + ':' + snapshot.tree;
+          application = session.applied === selectedTree ? 'applied' : 'unapplied';
+          reviewValidity = snapshot.hasPatch && arenaReview.patchSha256 === snapshot.sha256 &&
+            snapshot.baseline === run.arenaBaseline && snapshot.tree === task.attempts.at(-1)?.arenaTree &&
+            run.workspacePath && !path.relative(run.workspacePath, await realpath(run.workspacePath)) &&
+            await headCommit(run.workspacePath) === snapshot.baseline
+              ? 'current' : 'changed';
+        }
+      } catch {
+        // An absent worktree cannot substantiate an old review.
+      }
+    }
     const diffs: RunDiffArtifact[] = [];
     if (includeDiff && run.workspacePath) {
-      const writeTasks = run.tasks.filter((t) => t.access !== 'read' && t.attempts.at(-1)?.sessionId);
-      const ordered = run.finalArtifactTaskId
-        ? [...writeTasks].sort((a, b) => Number(b.id === run.finalArtifactTaskId) - Number(a.id === run.finalArtifactTaskId))
-        : writeTasks;
+      const writeTasks = run.tasks.filter(t => t.access !== 'read' && t.attempts.at(-1)?.sessionId);
+      const priority = (task: TeamRun['tasks'][number]) =>
+        selected && task.attempts.at(-1)?.sessionId === selected ? 2 : Number(task.id === run.finalArtifactTaskId);
+      const ordered = writeTasks.sort((a, b) => priority(b) - priority(a));
       const tmpDir = path.join(os.tmpdir(), 'shift-mcp-diff');
       await mkdir(tmpDir, { recursive: true });
-      for (const task of ordered.slice(0, 4)) {
-        const sid = task.attempts.at(-1)?.sessionId;
-        if (!sid) continue;
+      for (const task of arena ? ordered : ordered.slice(0, 4)) {
+        const sid = task.attempts.at(-1)!.sessionId;
+        const base = { taskId: task.id, title: task.title || task.id, sessionId: sid };
         try {
-          const sess = this.store.session(sid);
-          const d = await diff(sess, tmpDir);
-          if (d.isGit && d.files.length > 0) {
-            diffs.push({
-              taskId: task.id,
-              title: task.title || task.id,
-              sessionId: sid,
-              files: d.files,
-              patch: d.patch,
-              truncated: d.truncated,
-            });
+          const session = this.store.session(sid);
+          if (arena && (session.teamId !== run.id || session.mode !== 'isolated' || !session.executionPath ||
+              path.relative(session.executionPath, await realpath(session.executionPath)))) {
+            throw new Error('Independent worktree unavailable.');
+          }
+          const d = await diff(session, tmpDir);
+          if (arena && !d.isGit) throw new Error('Candidate worktree unavailable.');
+          if (selected === sid && selectedTree && selectedTree !== d.baseline) {
+            reviewValidity = 'changed';
+            application = 'unknown';
+          }
+          if (arena || (d.isGit && d.files.length > 0)) {
+            diffs.push({ ...base, files: d.files, patch: d.patch, truncated: d.truncated,
+              ...(arena ? { selected: sid === selected, applied: !!d.baseline && session.applied === d.baseline } : {}) });
           }
         } catch {
-          /* ignore worktree diff read errors */
+          if (selected === sid) {
+            reviewValidity = 'unavailable';
+            application = 'unknown';
+          }
+          if (arena) diffs.push({ ...base, selected: sid === selected, applied: null, files: [], patch: '',
+            truncated: false, error: 'Candidate worktree or diff unavailable.' });
         }
       }
     }
+    if (arena && arenaReview && arenaReview.status !== 'read-only' &&
+        ((selected && reviewValidity !== 'current') ||
+         (arenaReview.status !== 'needs-review' && (run.status !== 'completed' || !selected)))) {
+      const issue = reviewValidity === 'changed' ? 'Candidate or workspace baseline changed since review.' : 'Review could not be confirmed.';
+      arenaReview = { ...arenaReview, status: 'needs-review', checks: 0, summary: issue + ' Review current changes and rerun checks.' };
+    }
+    if (arena && run.status === 'completed' && !arenaReview) {
+      arenaReview = { status:'needs-review', checks:0, summary:'This older run has no review receipt. Inspect its results manually.' };
+    }
+    if (arenaReview?.status === 'checks-passed' && application === 'applied') {
+      arenaReview = { ...arenaReview, summary:'Shift recorded application of this version after local checks.' };
+    }
+    const finalSummary = arena && (run.status !== 'completed' || arenaReview?.status === 'needs-review')
+      ? arenaReview?.summary ?? '' : finalTask?.attempts.at(-1)?.result?.trim() ?? '';
+    const verdict = arena ? null : parseVerdictFromRun(run);
 
     return {
       runId: run.id,
@@ -433,16 +523,27 @@ export class HeadlessShift {
       progress: { done, total: run.tasks.length },
       tasks,
       finalSummary,
+      arenaReview,
+      reviewValidity,
+      application,
       verdict,
       diffs,
       execution: run.execution ?? null,
     };
   }
 
-  async close(): Promise<void> {
-    this.teams.prepareClose();
-    await this.engine.close();
-    await this.teams.drain();
-    this.store.close();
+  private closing?: Promise<void>;
+  close(): Promise<void> {
+    return this.closing ??= this.shutdown();
+  }
+
+  private async shutdown(): Promise<void> {
+    try {
+      this.teams.prepareClose();
+      await this.engine.close();
+      await this.teams.drain();
+    } finally {
+      try { this.store.close(); } finally { this.lock.close(); }
+    }
   }
 }

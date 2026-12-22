@@ -35,6 +35,8 @@ Usage:
   shift [options]                       Start the local Web UI & Pixel Office cockpit
   shift mcp [options]                   Start stdio MCP server for Claude Code / Codex / Cursor / OpenCode / Antigravity
   shift arena "<goal>" [options]        Run Shift parallel isolated-worktree Arena from CLI
+  shift arena --resume <runId> [--data-dir <dir>] [--json]
+                                       Continue a paused Fast or Full run with its original settings
   shift setup [--install-skills]        Detect local agents and configure Shift MCP + portable skills
 
 Web UI Options:
@@ -49,7 +51,7 @@ Web UI Options:
 
 Arena / MCP Options:
       --tier <fast|full>  Arena tier: fast (5 seats, 2 worktrees) or full (12 seats, 3 worktrees + diff matrix)
-      --connection <id>   Connection ID, label, or provider kind (auto-selects cheapest configured model if omitted)
+      --connection <id>   Connection ID, label, or provider kind (uses configured selection if omitted)
       --model <id>        Model ID override (e.g. deepseek-chat, qwen3-coder)
       --read-only         Run analysis only without writing files
       --json              Print structured JSON output (for shift arena)
@@ -105,6 +107,8 @@ async function runArenaCommand(argv: string[]): Promise<void> {
   let model: string | undefined;
   let readOnly = false;
   let jsonOut = false;
+  let resumeId: string | undefined;
+  const resuming = argv.includes('--resume');
   const positional: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -112,6 +116,13 @@ async function runArenaCommand(argv: string[]): Promise<void> {
     if (a === '-h' || a === '--help') {
       printHelp();
       return;
+    } else if (a === '--resume') {
+      if (resumeId) throw new Error('Specify --resume once.');
+      resumeId = takeFlagValue(argv, a, i++);
+      if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(resumeId))
+        throw new Error('Expected the run UUID printed by shift arena.');
+    } else if (resuming && a !== '--data-dir' && a !== '--json') {
+      throw new Error('Only --data-dir and --json may accompany --resume. The original goal and settings are preserved.');
     } else if (a === '--data-dir') {
       dataDir = path.resolve(takeFlagValue(argv, a, i));
       i++;
@@ -143,14 +154,16 @@ async function runArenaCommand(argv: string[]): Promise<void> {
   }
 
   const goal = positional.join(' ').trim();
-  if (!goal) {
+  if (!resumeId && !goal) {
     throw new Error('Missing goal. Usage: shift arena "<goal>" [--tier fast|full] [-w <dir>]');
   }
 
   const effectiveDataDir = dataDir ?? path.join(resolveDefaultDataDir(), 'mcp-runtime');
-  const runtime = await HeadlessShift.open({ dataDir: effectiveDataDir });
+  if (resumeId && !existsSync(path.join(effectiveDataDir, 'shift.sqlite')))
+    throw new Error('No saved runs in this data directory. Use the original --data-dir.');
+  const runtime = await HeadlessShift.open({ dataDir: effectiveDataDir, ...(resumeId ? { env: {} } : {}) });
   try {
-    const result = await runtime.runParallel({
+    const result = resumeId ? await runtime.resumeArena(resumeId) : await runtime.runParallel({
       goal,
       workspacePath: workspace,
       preset: tier === 'full' ? 'arena' : 'arena-fast',
@@ -158,13 +171,17 @@ async function runArenaCommand(argv: string[]): Promise<void> {
       model,
       readOnly,
       wait: true,
+      timeoutMs: 0,
+      stopOnApproval: true,
+      onCreated: (id) => console.error('Arena runId ' + id + '\nIf interrupted, resume with shift arena --resume ' + id +
+        (dataDir ? ' --data-dir "' + dataDir + '"' : '')),
     });
     if (jsonOut) {
       console.log(JSON.stringify(result, null, 2));
     } else {
       console.log(formatRunMarkdown(result));
     }
-    if (result.status !== 'completed') {
+    if (result.status !== 'completed' || result.arenaReview?.status === 'needs-review') {
       process.exitCode = 1;
     }
   } finally {
@@ -326,7 +343,12 @@ const subcommand = rawArgs[0];
 if (subcommand === 'mcp') {
   await runMcpCommand(rawArgs.slice(1));
 } else if (subcommand === 'arena') {
-  await runArenaCommand(rawArgs.slice(1));
+  try {
+    await runArenaCommand(rawArgs.slice(1));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 } else if (subcommand === 'setup') {
   await runSetupCommand(rawArgs.slice(1));
 } else {

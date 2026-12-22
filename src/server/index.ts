@@ -287,7 +287,7 @@ export async function startShift(options: ServiceOptions) {
       else if (route === '/api/teams')
         data = post ? await teams.create(input, workspace) : teams.list();
       else if (resource[0] === 'teams' && resource[1] && resource.length === 2)
-        data = post ? teams.act(resource[1], input) : teams.details(resource[1]);
+        data = post ? await teams.act(resource[1], input) : teams.details(resource[1]);
       else if (post && resource[0] === 'teams' && resource[1] && resource[2] === 'approval-policy' && resource.length === 3) {
         const { policy } = z.object({ policy: approvalPolicy }).strict().parse(input);
         data = teams.setApprovalPolicy(resource[1], policy);

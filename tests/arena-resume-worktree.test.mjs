@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../dist/server/store.js';
+import { Teams } from '../dist/server/teams.js';
+import { Connections } from '../dist/server/connections.js';
+import { openWorkSession } from '../dist/server/work-session.js';
+import { candidateSnapshot } from '../dist/server/team-arena.js';
+
+test('Fast Arena resume preserves completed work, rejects changed files and does not replay cancelled nodes', async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'shift-resume-')));
+  let store;
+  t.after(async()=>{
+    store?.close();
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  });
+  const dir=join(root,'repo');
+  await mkdir(dir);
+  const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
+  git('init','-q','-b','main');
+  await writeFile(join(dir,'data.txt'),'original\n');
+  git('add','data.txt');
+  git('-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','-qm','base');
+  store=new Store(join(root,'db'));
+  const connections=new Connections(store);
+  const selection={connectionId:'offline',model:'fixture'};
+  store.db.prepare('INSERT INTO connections(id,label,kind,model,baseUrl) VALUES(?,?,?,?,?)')
+       .run('offline','Offline','openai-compatible','fixture','http://127.0.0.1:1/v1');
+  const teams=new Teams({store,connections,market:{employees:()=>[],available:()=>[]}},()=>{});
+  // Simulate a stopped scheduler. Persist a completed candidate in a real isolated tree.
+  teams.prepareClose();
+  const id=randomUUID();
+  const run=await teams.create({id,goal:'offline',preset:'arena-fast',automatic:true,
+      workspacePath:dir,mode:'ask',selection},async p=>p);
+  assert.equal(run.arenaBaseline,git('rev-parse','HEAD'));
+  const a=await openWorkSession(store,{...selection,workspacePath:dir,mode:'isolated',skillId:null,teamId:id});
+  const output=join(a.executionPath,'data.txt');
+  await writeFile(output,'first\n');
+  const state=await candidateSnapshot(a);
+  const prior={sessionId:a.id,status:'completed',arenaTree:state.tree};
+  const task=key=>run.tasks.find(item=>item.id===key);
+  for (const key of ['scout_fast','candidate_a','spec_tester']) task(key).status='completed';
+  task('candidate_a').attempts=[prior];
+  task('candidate_b').status='interrupted';
+  task('candidate_b').attempts=[{sessionId:randomUUID(),status:'interrupted'}];
+  run.status='paused';
+  run.arenaReview={status:'checks-passed',summary:'old',checks:1};
+  const persist=()=>store.db.prepare('UPDATE team_runs SET data=? WHERE id=?').run(JSON.stringify(run),id);
+  const cmd={action:'resume',requestId:randomUUID()};
+  persist();
+  await writeFile(join(dir,'data.txt'),'local\n');
+  await assert.rejects(teams.act(id,cmd),{code:'arena_stale_workspace'});
+  await writeFile(join(dir,'data.txt'),'original\n');
+  await writeFile(output,'unexpected\n');
+  await assert.rejects(teams.act(id,cmd),{code:'arena_stale_candidate'});
+  await writeFile(output,'first\n');
+  task('candidate_b').status='cancelled';persist();
+  await assert.rejects(teams.act(id,cmd),{code:'team_state'});
+  task('candidate_b').status='interrupted';persist();
+  const next=await teams.act(id,cmd);
+  assert.equal(next.id,id);
+  assert.equal(next.status,'running');
+  assert.equal(next.arenaReview,undefined);
+  assert.deepEqual(next.tasks.find(x=>x.id==='candidate_a').attempts,[prior]);
+  assert.equal(next.tasks.find(x=>x.id==='candidate_b').attempts.length,1);
+  assert.deepEqual(next.tasks.filter(x=>x.status==='queued').map(x=>x.id),['candidate_b','judge_fast']);
+  assert.equal((await teams.act(id,cmd)).revision,next.revision);
+});

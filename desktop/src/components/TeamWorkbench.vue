@@ -100,6 +100,14 @@ const screen = ref<'new' | 'run'>('new');
 let disposed = false;
 onDeactivated(()=>closePicker());
 const run = ref<TeamRun | null>(null);
+const pausedArena = computed(()=>run.value?.status==='paused' && ['arena','arena-fast'].includes(run.value.preset ?? ''));
+const canResume = computed(()=>{
+  if(run.value?.status!=='paused') return false;
+  const tasks=run.value.tasks;
+  if(!pausedArena.value) return tasks.some(t=>t.status==='queued');
+  return tasks.some(t=>['interrupted','queued'].includes(t.status)) &&
+    tasks.every(t=>['interrupted','queued','completed'].includes(t.status));
+});
 
 // Goal editor state
 const goal=computed(()=>props.goalText);
@@ -1565,11 +1573,12 @@ defineExpose({ create, createWithPreset, setPresetMode, includeEmployee, usesPre
         </div>
 
         <div
-          v-if="run.status === 'paused' && run.tasks.some((t) => t.status === 'queued')"
+          v-if="canResume"
           class="tw-actions"
         >
+          <small v-if="pausedArena">{{t('保留已完成的结果。中断的分支会从头执行，继续使用模型额度。','Keeps finished results. Interrupted steps restart and consume model quota.')}}</small>
           <button type="button" class="tw-primary" :disabled="busy" @click="act('resume')">
-            继续调度
+            {{ pausedArena ? t('继续未完成的分工','Resume unfinished tasks') : t('继续调度','Resume') }}
           </button>
         </div>
       </div>
