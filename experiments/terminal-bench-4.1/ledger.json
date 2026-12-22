@@ -1,0 +1,484 @@
+{
+  "benchmark": "terminal-bench/terminal-bench@4.1.0",
+  "benchmark_commit": "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440",
+  "model_catalog": "deepseek/deepseek-v4.1-flash-1214",
+  "engine_revisions": {
+    "historical": "775136b4298cf15411d96376f4d31441648fff1f",
+    "v7": "a2e09cd11f41f8833025aa51c3da747f0d210359"
+  },
+  "tasks": [
+    {
+      "id": "session-window-debug",
+      "checksum": "98ae79de31ff3d3b5bf03126db3c979098040366323184c117d7e506f8601af8",
+      "matching_historical_git_sha": false,
+      "single": {
+        "checks": [
+          8,
+          9
+        ],
+        "reward": 0.0,
+        "tokens": 415769,
+        "solve_s": 402.9,
+        "list_usd": 0.02503513,
+        "go_usd": 0.01502109
+      },
+      "v5": {
+        "checks": [
+          8,
+          9
+        ],
+        "reward": 0.0,
+        "tokens": 8382461,
+        "solve_s": 2472.81,
+        "list_usd": 0.38237183,
+        "go_usd": 0.22942308
+      },
+      "v7": {
+        "selected": "R",
+        "sha256": "ae5aa7e4e480effd03b75176196a7339dc32a73f302eea4b6d8f709edeaa35d6",
+        "solve_s": 1481.44,
+        "harbor_including_study_s": 2476.162,
+        "spec": {
+          "base": "000010",
+          "A": "111110",
+          "B": "111110",
+          "R": "111111",
+          "C": "111111",
+          "D": "111111"
+        },
+        "receipts": {
+          "A": {
+            "sha256": "9f02ac9bc7f1e07636d461277972e211f16fcea9c5d85d9db4a0e4705eb610c6",
+            "size": 11178,
+            "reward": 0.0,
+            "checks": [
+              7,
+              9
+            ]
+          },
+          "B": {
+            "sha256": "8c93c2d1a4092c0dc3dc1dc4ff06a6ce7430dddb44418790424bcd23c15ee78c",
+            "size": 9844,
+            "reward": 0.0,
+            "checks": [
+              6,
+              9
+            ]
+          },
+          "R": {
+            "sha256": "ae5aa7e4e480effd03b75176196a7339dc32a73f302eea4b6d8f709edeaa35d6",
+            "size": 12312,
+            "reward": 0.0,
+            "checks": [
+              6,
+              9
+            ]
+          },
+          "C": {
+            "sha256": "394dcf72786aa4b93808dc525d2fe24a7460b333ab44aea676152fcc28208148",
+            "size": 6817,
+            "reward": 0.0,
+            "checks": [
+              6,
+              9
+            ]
+          },
+          "D": {
+            "sha256": "e7c4c8612281a21ff16343bc52b993ae3c5572941c3e6c1c3ebfb368de7ddc2c",
+            "size": 15548,
+            "reward": 0.0,
+            "checks": [
+              8,
+              9
+            ]
+          }
+        },
+        "metered_by_role": {
+          "challenge": {
+            "calls": 11,
+            "unmetered": 1,
+            "tokens": 358791,
+            "list_cost": 0.02400847,
+            "allowance": 0.01440508
+          },
+          "implement-A": {
+            "calls": 33,
+            "unmetered": 0,
+            "tokens": 2116725,
+            "list_cost": 0.06489896,
+            "allowance": 0.03893939
+          },
+          "implement-B": {
+            "calls": 47,
+            "unmetered": 0,
+            "tokens": 3141478,
+            "list_cost": 0.06492788,
+            "allowance": 0.03895673
+          },
+          "implement-C": {
+            "calls": 36,
+            "unmetered": 0,
+            "tokens": 2592098,
+            "list_cost": 0.07954739,
+            "allowance": 0.04772844
+          },
+          "implement-D": {
+            "calls": 32,
+            "unmetered": 0,
+            "tokens": 1659036,
+            "list_cost": 0.0607937,
+            "allowance": 0.03647619
+          },
+          "implement-R": {
+            "calls": 23,
+            "unmetered": 0,
+            "tokens": 1042101,
+            "list_cost": 0.03338464,
+            "allowance": 0.02003078
+          },
+          "spec": {
+            "calls": 14,
+            "unmetered": 0,
+            "tokens": 623290,
+            "list_cost": 0.05192845,
+            "allowance": 0.03115707
+          }
+        }
+      }
+    },
+    {
+      "id": "wal-recovery-ordering",
+      "checksum": "addaa8001fc53d00e20fca031851ce156dd1da349bf78f361af1a9980993667f",
+      "matching_historical_git_sha": false,
+      "single": {
+        "checks": [
+          95,
+          97
+        ],
+        "reward": 0,
+        "tokens": 842426,
+        "solve_s": 467.97,
+        "list_usd": 0.03556805,
+        "go_usd": 0.02134083
+      },
+      "v5": {
+        "checks": [
+          97,
+          97
+        ],
+        "reward": 1,
+        "tokens": 11346032,
+        "solve_s": 2826.83,
+        "list_usd": 0.44797548,
+        "go_usd": 0.26878533
+      },
+      "v7": {
+        "selected": "R",
+        "sha256": "4e99b3cec80c6a3bf27c715be794b081b203e4099d9a503c60b8e48946591a1d",
+        "solve_s": 1427.917,
+        "harbor_including_study_s": 2588.702,
+        "spec": {
+          "base": "00000",
+          "A": "11011",
+          "B": "11011",
+          "R": "11111",
+          "C": "11111",
+          "D": "11011"
+        },
+        "receipts": {
+          "A": {
+            "sha256": "dd4eb67d1fa462b2fc98715fef075fa8e6089077a21a88802d6ad1f2e159c3fe",
+            "size": 18493,
+            "reward": 1,
+            "checks": [
+              97,
+              97
+            ]
+          },
+          "B": {
+            "sha256": "a31caf98f047023c6b09c704f7c71cb68c7e5ce98e9d21e257a3d2387eeb020c",
+            "size": 23197,
+            "reward": 1,
+            "checks": [
+              97,
+              97
+            ]
+          },
+          "R": {
+            "sha256": "4e99b3cec80c6a3bf27c715be794b081b203e4099d9a503c60b8e48946591a1d",
+            "size": 33177,
+            "reward": 1,
+            "checks": [
+              97,
+              97
+            ]
+          },
+          "C": {
+            "sha256": "ff159ea9f51506735bfe4aeeddff591bbbf06cca92213519cfcf09ad172c8e3b",
+            "size": 21163,
+            "reward": 0,
+            "checks": [
+              96,
+              97
+            ]
+          },
+          "D": {
+            "sha256": "50fdeb26c80ac89945154015fe9f06cf89c0f912b012ee6324df31c6d2f173ac",
+            "size": 19269,
+            "reward": 0,
+            "checks": [
+              95,
+              97
+            ]
+          }
+        },
+        "metered_by_role": {
+          "challenge": {
+            "calls": 9,
+            "unmetered": 0,
+            "tokens": 282977,
+            "list_cost": 0.02068046,
+            "allowance": 0.01240826
+          },
+          "implement-A": {
+            "calls": 13,
+            "unmetered": 0,
+            "tokens": 454851,
+            "list_cost": 0.0281607,
+            "allowance": 0.01689642
+          },
+          "implement-B": {
+            "calls": 17,
+            "unmetered": 0,
+            "tokens": 677737,
+            "list_cost": 0.03438625,
+            "allowance": 0.02063175
+          },
+          "implement-C": {
+            "calls": 17,
+            "unmetered": 0,
+            "tokens": 741629,
+            "list_cost": 0.038458,
+            "allowance": 0.02307481
+          },
+          "implement-D": {
+            "calls": 29,
+            "unmetered": 0,
+            "tokens": 1871677,
+            "list_cost": 0.05983336,
+            "allowance": 0.0359
+          },
+          "implement-R": {
+            "calls": 32,
+            "unmetered": 1,
+            "tokens": 2243364,
+            "list_cost": 0.05956787,
+            "allowance": 0.03574072
+          },
+          "spec": {
+            "calls": 22,
+            "unmetered": 0,
+            "tokens": 917366,
+            "list_cost": 0.03911324,
+            "allowance": 0.02346794
+          }
+        }
+      }
+    },
+    {
+      "id": "mvcc-lsm-compaction",
+      "checksum": "b0da784fca527f85cbb50913bd8a7ade26d74bfe81c9a6c2c64e2a1dcf35365b",
+      "matching_historical_git_sha": false,
+      "single": {
+        "checks": [
+          11,
+          15
+        ],
+        "reward": 0.0,
+        "tokens": 152710,
+        "solve_s": 194.04,
+        "list_usd": 0.01114878,
+        "go_usd": 0.00668927
+      },
+      "v5": {
+        "checks": [
+          15,
+          15
+        ],
+        "reward": 1.0,
+        "tokens": 5074454,
+        "solve_s": 1588.74,
+        "list_usd": 0.2580409,
+        "go_usd": 0.15482453
+      },
+      "v7": {
+        "selected": "B",
+        "sha256": "6b4a1f6e36e1f773f6a6a81bc2a783fe86ac6e3137bd5fc0915141dc19a63966",
+        "solve_s": 2405.575,
+        "harbor_including_study_s": 3324.927,
+        "spec": {
+          "base": "00000",
+          "A": "00110",
+          "B": "11111",
+          "R": "10111",
+          "C": "11111",
+          "D": "11111"
+        },
+        "receipts": {
+          "A": {
+            "sha256": "9a2d05abaecac3e2ea2e5f24c785837df120aa4a42ba09bc832b14e8cb1ddbfa",
+            "size": 23052,
+            "reward": 0.0,
+            "checks": [
+              11,
+              15
+            ]
+          },
+          "B": {
+            "sha256": "6b4a1f6e36e1f773f6a6a81bc2a783fe86ac6e3137bd5fc0915141dc19a63966",
+            "size": 8387,
+            "reward": 1.0,
+            "checks": [
+              15,
+              15
+            ]
+          },
+          "R": {
+            "sha256": "5fb6f51b3771a19614eac40bd28acd50100d8d746aad5dfc13621e42cb006f8b",
+            "size": 14734,
+            "reward": 1.0,
+            "checks": [
+              15,
+              15
+            ]
+          },
+          "C": {
+            "sha256": "2899c80b867503d49d645678999899e2019da345e2cf416e6cbb1161c84d414d",
+            "size": 8385,
+            "reward": 1.0,
+            "checks": [
+              15,
+              15
+            ]
+          },
+          "D": {
+            "sha256": "587d7cb35f94af3f9db6c8e0fdbdd818ae91d4cc08a56951ff7837181eba26cb",
+            "size": 8714,
+            "reward": 1.0,
+            "checks": [
+              15,
+              15
+            ]
+          }
+        },
+        "metered_by_role": {
+          "challenge": {
+            "calls": 14,
+            "unmetered": 0,
+            "tokens": 622698,
+            "list_cost": 0.04805951,
+            "allowance": 0.0288357
+          },
+          "implement-A": {
+            "calls": 37,
+            "unmetered": 0,
+            "tokens": 1758897,
+            "list_cost": 0.04457902,
+            "allowance": 0.02674742
+          },
+          "implement-B": {
+            "calls": 16,
+            "unmetered": 0,
+            "tokens": 565747,
+            "list_cost": 0.0348522,
+            "allowance": 0.02091135
+          },
+          "implement-C": {
+            "calls": 15,
+            "unmetered": 0,
+            "tokens": 482921,
+            "list_cost": 0.02724683,
+            "allowance": 0.01634809
+          },
+          "implement-D": {
+            "calls": 16,
+            "unmetered": 0,
+            "tokens": 632813,
+            "list_cost": 0.03880721,
+            "allowance": 0.02328435
+          },
+          "implement-R": {
+            "calls": 21,
+            "unmetered": 0,
+            "tokens": 1022745,
+            "list_cost": 0.03417835,
+            "allowance": 0.02050703
+          },
+          "spec": {
+            "calls": 14,
+            "unmetered": 0,
+            "tokens": 415862,
+            "list_cost": 0.02722569,
+            "allowance": 0.01633541
+          }
+        }
+      }
+    }
+  ],
+  "separate_diagnostic": {
+    "variant": "reference-v1",
+    "task": "session-window-debug",
+    "engine_commit": "884e0567e4335d3d5ec39b434842f0a616a00c92",
+    "task_checksum": "98ae79de31ff3d3b5bf03126db3c979098040366323184c117d7e506f8601af8",
+    "candidates": {
+      "A": {
+        "primary": false,
+        "sha256": "b0401f9a09719d77222fce1abe57958017e320f8a37726375ecb00cbaf095570",
+        "bytes": 4029,
+        "reward": 0.0,
+        "passed": false,
+        "checks": [
+          6,
+          9
+        ],
+        "harbor_s": 46.499
+      },
+      "B": {
+        "primary": true,
+        "sha256": "ce6757470dd8f2c4f70f3d73105e02644c6a4ba1395d8aa4d511014031f95f9b",
+        "bytes": 7415,
+        "reward": 0.0,
+        "passed": false,
+        "checks": [
+          7,
+          9
+        ],
+        "harbor_s": 893.973
+      }
+    },
+    "selection": {
+      "probes": 5,
+      "approved": 5,
+      "before_repair": "B",
+      "repair_run": false,
+      "repair_accepted": false,
+      "selected": "B",
+      "local_pass_counts": {
+        "base": 1,
+        "A": 4,
+        "B": 5
+      }
+    },
+    "primary_reward": 0.0,
+    "usage": {
+      "calls": 66,
+      "input_tokens": 3113190,
+      "cached_input_tokens": 2973952,
+      "output_tokens": 229566,
+      "total_tokens": 3342756,
+      "list_usd": 0.16754716,
+      "go_allowance_usd": 0.10052825
+    },
+    "solve_s": 839.414
+  }
+}

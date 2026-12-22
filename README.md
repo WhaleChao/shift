@@ -250,13 +250,21 @@ This historical Shift Arena v5 evaluation used separate containers across 11 rep
 | OpenCode Go allowance equivalent | $19.52 total · $0.38 per attempt |
 | API list-price estimate at the time | $32.53 total · $0.64 per attempt |
 
-**Model snapshot** · This run used 1017. The [historical single-agent reference](experiments/swebench-pro/runner.mjs#L47) is **45/51 (88.24%)**. The difference in totals is 3 tasks (5.88 percentage points). [DeepSeek released 1214 on December 14](https://api-docs.deepseek.com/updates/). No 1214 result is reported here.
+**Model snapshot** · This run used 1017. The [historical single-agent reference](experiments/swebench-pro/runner.mjs#L47) is **45/51 (88.24%)**. The difference in totals is 3 tasks (5.88 percentage points). [DeepSeek released 1214 on December 14](https://api-docs.deepseek.com/updates/). We have no 1214 repeat of HARD-51.
 
 Both prices describe the same run, including misses and excluding compute. The ledger records a switch to candidate C on Flipt #15 and Open Library #33, and a rollback on Navidrome #39. A matched solo run would be needed to measure the net gain from parallelism.
 
 Run `node experiments/swebench-pro/ledger.mjs` from a checkout to recount the published rows offline. The raw patches and verifier logs are absent, so independent grading requires a fresh evaluation.
 
 [Report a case where patches disagree](https://github.com/chen9965/shift/issues/new?template=arena-case.md) · [Task ledger and rerun instructions](experiments/swebench-pro/README.md) · [Agent code](experiments/swebench-pro/agents.mjs) · [v0.3.0 demo](assets/out/shift-v0.3.0-launch.mp4)
+
+---
+
+## Terminal-Bench 4.1 pilot (Flash 1214)
+
+On three selected CPU tasks the V7 research runner solved **2/3**, matching historical V5. The historical single agent solved **0/3**. Both research runners solved WAL recovery and MVCC compaction. All missed the session-window task. Worker budgets differed. These results do not measure desktop v0.4.0 or a full leaderboard run.
+
+[Compare every candidate, costs and limits](experiments/terminal-bench-4.1/README.md) or run `node experiments/terminal-bench-4.1/recount.mjs` to recount the published records offline.
 
 ---
 
